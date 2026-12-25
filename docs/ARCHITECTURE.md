@@ -53,7 +53,10 @@ No packet leaves the browser engine until `shade-core` verifies egress IP, resol
 - **Two egress modes:**
   - `SystemVpnTunnel` (default): watches OS route/interface changes and egress IP drift against the initial baseline IP.
   - `UpstreamProxy(url)`: chains local gateway to an explicit `socks5://` or `http://` proxy.
-- Engine-side leak locks: HTTP/3 (QUIC) disabled, `socks_remote_dns = true`, WebRTC set to proxy-only or blocked, prefetch/telemetry/captive-portal disabled.
+- **Single-Tunnel Parity (No Second Browser VPN Needed):**
+  - Built-in RFC 8484 DoH resolver (`crates/shade-net/src/dns.rs`) using IP-literal endpoints (`https://1.1.1.1/dns-query`, `8.8.8.8`, `9.9.9.9`) with `ARCOUNT = 0` (zero EDNS Client Subnet / ECS) and RAM-only TTL cache (`30–300s`). Even DNS bootstrapping never touches the OS resolver.
+  - Engine-side leak locks (Phase 2+): HTTP/3 (QUIC) disabled, `socks_remote_dns = true`, WebRTC disabled or proxy-only, OS Location / Wi-Fi BSSID disabled (`geo.provider.ms-windows-location = false`), prefetch/telemetry/captive-portal disabled.
+  - Planned ASN/Hosting reputation awareness in `shade-geo` to flag datacenter/VPN ASNs that strict services reject regardless of client hardening.
 
 ### `shade-geo` (Offline GeoIP)
 - Reads local MMDB (`DB-IP City Lite` bundled/updated in CI without API keys; drop-in MaxMind GeoLite2 support).

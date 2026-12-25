@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use shade_core::NetworkMode;
 
+use crate::dns::DnsResolver;
 use crate::error::NetError;
 use crate::policy::DestinationPolicy;
 
@@ -93,6 +94,7 @@ pub fn connect_target(
     target: &SocksTarget,
     mode: &NetworkMode,
     policy: &DestinationPolicy,
+    resolver: &dyn DnsResolver,
     timeout: Duration,
 ) -> Result<TcpStream, NetError> {
     match target {
@@ -104,7 +106,10 @@ pub fn connect_target(
         NetworkMode::SystemVpnTunnel => {
             let addrs = match target {
                 SocksTarget::Ip(ip, port) => vec![SocketAddr::new(*ip, *port)],
-                SocksTarget::Domain(host, port) => policy.resolve_and_validate(host, *port)?,
+                SocksTarget::Domain(host, port) => {
+                    let ips = resolver.resolve_ipv4(host)?;
+                    policy.validate_resolved_ipv4(host, &ips, *port)?
+                }
             };
             connect_any(&addrs, timeout)
         }

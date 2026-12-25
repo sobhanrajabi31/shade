@@ -151,6 +151,27 @@ impl DestinationPolicy {
         Ok(())
     }
 
+    /// Validate pre-resolved IPv4 addresses (e.g. from DoH) and reject the entire
+    /// lookup if ANY candidate violates policy (anti-DNS-rebinding).
+    pub fn validate_resolved_ipv4(
+        &self,
+        host: &str,
+        ips: &[Ipv4Addr],
+        port: u16,
+    ) -> Result<Vec<SocketAddr>, NetError> {
+        if ips.is_empty() {
+            return Err(NetError::PolicyDenied(format!(
+                "no allowed addresses resolved for {host}:{port}"
+            )));
+        }
+        let mut out = Vec::with_capacity(ips.len());
+        for ip in ips {
+            self.validate_ip(IpAddr::V4(*ip), port)?;
+            out.push(SocketAddr::new(IpAddr::V4(*ip), port));
+        }
+        Ok(out)
+    }
+
     /// Resolve a hostname and reject the entire lookup if ANY candidate IP violates policy
     /// (prevents DNS rebinding attacks).
     pub fn resolve_and_validate(&self, host: &str, port: u16) -> Result<Vec<SocketAddr>, NetError> {

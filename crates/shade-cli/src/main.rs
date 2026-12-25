@@ -7,8 +7,8 @@ use std::time::Duration;
 use shade_core::{format_version, NetworkMode, SessionConfig};
 use shade_geo::GeoDatabase;
 use shade_net::{
-    DestinationPolicy, EgressProbe, GatewayConfig, GatewayServer, HttpsEgressProbe, KillSwitch,
-    VpnWatchdog, WatchdogConfig,
+    DestinationPolicy, DnsResolver, DohResolver, EgressProbe, GatewayConfig, GatewayServer,
+    HttpsEgressProbe, KillSwitch, SystemResolver, VpnWatchdog, WatchdogConfig,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -26,6 +26,8 @@ enum CliAction {
         geoip: Option<PathBuf>,
         interval_secs: u64,
         allow_ipv6_leak: bool,
+        doh_url: Option<String>,
+        system_dns: bool,
     },
 }
 
@@ -70,6 +72,8 @@ fn parse_args(args: &[String]) -> Result<CliAction, String> {
             let mut geoip = None;
             let mut interval_secs = 5u64;
             let mut allow_ipv6_leak = false;
+            let mut doh_url = None;
+            let mut system_dns = false;
             let mut i = 1;
             while i < args.len() {
                 match args[i].as_str() {
@@ -106,6 +110,15 @@ fn parse_args(args: &[String]) -> Result<CliAction, String> {
                             .parse::<u64>()
                             .map_err(|_| format!("Invalid interval: {val}"))?;
                     }
+                    "--doh-url" => {
+                        i += 1;
+                        doh_url = Some(
+                            args.get(i)
+                                .cloned()
+                                .ok_or_else(|| "Missing value for --doh-url".to_string())?,
+                        );
+                    }
+                    "--system-dns" => system_dns = true,
                     "--allow-ipv6-leak" => allow_ipv6_leak = true,
                     other => return Err(format!("Unknown gateway option: {other}")),
                 }
@@ -117,6 +130,8 @@ fn parse_args(args: &[String]) -> Result<CliAction, String> {
                 geoip,
                 interval_secs: interval_secs.max(1),
                 allow_ipv6_leak,
+                doh_url,
+                system_dns,
             })
         }
         other => Err(format!("Unknown argument: {other}")),
@@ -176,6 +191,7 @@ fn main() {
             println!("  gateway         Start fail-closed local SOCKS5 gateway + VPN drift watchdog");
             println!("                  [--port <u16>] [--proxy <url>] [--geoip <path.mmdb>]");
             println!("                  [--interval <secs>] [--allow-ipv6-leak]");
+            println!("                  [--doh-url <https://...>] [--system-dns]");
             println!("  -V, --version   Print version");
             println!("  -h, --help      Print help");
         }
@@ -217,8 +233,28 @@ fn main() {
             geoip,
             interval_secs,
             allow_ipv6_leak,
+            doh_url,
+            system_dns,
         }) => {
             let mode = network_mode_from(proxy);
+            let resolver: Arc<dyn DnsResolver> = if system_dns {
+                Arc::new(SystemResolver)
+            } else if let Some(url) = doh_url {
+                match DohResolver::new(vec![url], &mode, Duration::from_secs(5)) {
+                    Ok(r) => Arc::new(r),
+                    Err(err) => {
+                        eprintln!("{err}");
+                        std::process::exit(1);
+                    }
+                }
+            } else {
+                Arc::new(DohResolver::default_tunnel(Duration::from_secs(5)))
+            };
+            let dns_label = if system_dns {
+                "SystemResolver (OS DNS)"
+            } else {
+                "DoH (encrypted, zero OS DNS, zero ECS)"
+            };
             let probe = match HttpsEgressProbe::new(&mode, Duration::from_secs(5)) {
                 Ok(p) => Arc::new(p),
                 Err(err) => {
@@ -247,6 +283,7 @@ fn main() {
                     bind_port: port,
                     network_mode: mode,
                     policy: DestinationPolicy::strict(),
+                    resolver,
                     auth: None,
                     connect_timeout: Duration::from_secs(10),
                 },
@@ -260,6 +297,7 @@ fn main() {
             };
 
             println!("S·H·A·D·E {} gateway listening on socks5h://{}", version_string(), gw.local_addr());
+            println!("dns_mode:     {dns_label}");
             println!("egress_ipv4:  {}", baseline.ipv4);
             print_geoip(geoip.as_ref(), IpAddr::V4(baseline.ipv4));
             println!("kill_switch:  {:?}", ks.state());
@@ -308,13 +346,15 @@ mod tests {
             })
         );
         assert_eq!(
-            parse_args(&vec_args(&["gateway", "--port", "9055", "--interval", "3", "--allow-ipv6-leak"])),
+            parse_args(&vec_args(&["gateway", "--port", "9055", "--interval", "3", "--allow-ipv6-leak", "--doh-url", "https://1.1.1.1/dns-query"])),
             Ok(CliAction::Gateway {
                 port: 9055,
                 proxy: None,
                 geoip: None,
                 interval_secs: 3,
                 allow_ipv6_leak: true,
+                doh_url: Some("https://1.1.1.1/dns-query".to_string()),
+                system_dns: false,
             })
         );
     }

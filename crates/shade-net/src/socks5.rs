@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use shade_core::NetworkMode;
 
+use crate::dns::{DnsResolver, DohResolver};
 use crate::error::NetError;
 use crate::killswitch::KillSwitch;
 use crate::policy::DestinationPolicy;
@@ -28,6 +29,7 @@ pub struct GatewayConfig {
     pub bind_port: u16,
     pub network_mode: NetworkMode,
     pub policy: DestinationPolicy,
+    pub resolver: Arc<dyn DnsResolver>,
     pub auth: Option<GatewayAuth>,
     pub connect_timeout: Duration,
 }
@@ -38,6 +40,7 @@ impl Default for GatewayConfig {
             bind_port: 0,
             network_mode: NetworkMode::SystemVpnTunnel,
             policy: DestinationPolicy::strict(),
+            resolver: Arc::new(DohResolver::default_tunnel(Duration::from_secs(5))),
             auth: None,
             connect_timeout: Duration::from_secs(10),
         }
@@ -189,6 +192,7 @@ fn handle_client(
         &target,
         &config.network_mode,
         &config.policy,
+        config.resolver.as_ref(),
         config.connect_timeout,
     ) {
         Ok(s) => s,

@@ -1,5 +1,6 @@
 //! Fail-closed local gateway proxy, Kill-Switch, anti-leak policy, and VPN drift watchdog.
 
+pub mod dns;
 pub mod error;
 pub mod killswitch;
 pub mod policy;
@@ -8,6 +9,7 @@ pub mod socks5;
 pub mod upstream;
 pub mod watchdog;
 
+pub use dns::{DnsResolver, DohResolver, SystemResolver};
 pub use error::NetError;
 pub use killswitch::{ConnectionGuard, KillSwitch};
 pub use policy::DestinationPolicy;
@@ -140,6 +142,7 @@ mod tests {
                 bind_port: 0,
                 network_mode: NetworkMode::SystemVpnTunnel,
                 policy: DestinationPolicy::with_allowed_loopback_ports(vec![echo.port()]),
+                resolver: Arc::new(SystemResolver),
                 auth: None,
                 connect_timeout: Duration::from_secs(2),
             },
@@ -162,6 +165,7 @@ mod tests {
                 bind_port: 0,
                 network_mode: NetworkMode::SystemVpnTunnel,
                 policy: DestinationPolicy::with_allowed_loopback_ports(vec![echo.port()]),
+                resolver: Arc::new(SystemResolver),
                 auth: None,
                 connect_timeout: Duration::from_secs(2),
             },
@@ -217,6 +221,7 @@ mod tests {
                 bind_port: 0,
                 network_mode: NetworkMode::SystemVpnTunnel,
                 policy: DestinationPolicy::with_allowed_loopback_ports(vec![echo.port()]),
+                resolver: Arc::new(SystemResolver),
                 auth: Some(GatewayAuth {
                     username: "shade".to_string(),
                     password: "secret".to_string(),
@@ -278,6 +283,49 @@ mod tests {
         assert!(!ks.is_open());
         assert!(matches!(ks.state(), KillSwitchState::Tripped { .. }));
         handle.stop();
+    }
+
+    #[derive(Debug)]
+    struct MockRebindResolver;
+
+    impl DnsResolver for MockRebindResolver {
+        fn resolve_ipv4(&self, _host: &str) -> Result<Vec<Ipv4Addr>, NetError> {
+            Ok(vec![Ipv4Addr::new(127, 0, 0, 1)])
+        }
+    }
+
+    #[test]
+    fn gateway_blocks_dns_rebinding_from_resolver() {
+        let ks = KillSwitch::new_armed();
+        ks.open();
+        let gw = GatewayServer::start(
+            GatewayConfig {
+                bind_port: 0,
+                network_mode: NetworkMode::SystemVpnTunnel,
+                policy: DestinationPolicy::strict(),
+                resolver: Arc::new(MockRebindResolver),
+                auth: None,
+                connect_timeout: Duration::from_secs(2),
+            },
+            ks,
+        )
+        .unwrap();
+
+        let mut s = TcpStream::connect(gw.local_addr()).unwrap();
+        s.write_all(&[0x05, 0x01, 0x00]).unwrap();
+        let mut m = [0u8; 2];
+        s.read_exact(&mut m).unwrap();
+
+        let domain = b"rebind.example";
+        let mut req = vec![0x05, 0x01, 0x00, 0x03, domain.len() as u8];
+        req.extend_from_slice(domain);
+        req.extend_from_slice(&443u16.to_be_bytes());
+        s.write_all(&req).unwrap();
+
+        let mut rep = [0u8; 10];
+        s.read_exact(&mut rep).unwrap();
+        assert_eq!(rep[1], 0x02, "DNS rebinding to 127.0.0.1 must be denied with REP=0x02");
+        gw.shutdown();
     }
 
     #[test]

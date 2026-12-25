@@ -4,6 +4,7 @@ All notable changes to S·H·A·D·E follow [Semantic Versioning](https://semver
 
 ## [0.1.0] - 2026-12-25
 
+- **Tunnel-safe DoH resolver (`crates/shade-net/src/dns.rs`, `policy.rs`, `upstream.rs`, `socks5.rs`, `crates/shade-cli/src/main.rs`):** Add RFC 8484 encrypted DoH resolver using IP-literal defaults (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`), `ARCOUNT = 0` (zero ECS), RAM-only TTL cache (`30–300s`), anti-DNS-rebinding validation (`validate_resolved_ipv4`), CLI `--doh-url`/`--system-dns` flags, and offline unit/integration tests.
 - **Offline GeoIP (`crates/shade-geo/`):** Add zero-dependency MMDB v2 binary reader (`24`/`28`/`32`-bit records, IPv4/IPv6 trees, pointer decoding with `MAX_DECODE_DEPTH = 32`) plus `tz_locale` mapping (60+ country locales/`Accept-Language` and multi-zone fallback timezones) and unit tests.
 - **Fail-closed gateway & Kill-Switch (`crates/shade-net/`):** Add localhost SOCKS5 gateway (`127.0.0.1:<port>`, `CONNECT` only; `BIND`/`UDP ASSOCIATE` rejected with `0x07`, optional RFC 1929 auth), atomic active-socket `KillSwitch` severing live TCP pairs on `trip()`, strict `DestinationPolicy` (blocks loopback, RFC1918, CGNAT, link-local, multicast, IPv6 dual-stack, and DNS-rebinding candidates), SOCKS5/HTTP `CONNECT` upstream chaining, HTTPS egress IPv4/IPv6 leak probe (`ureq`), and `VpnWatchdog` drift monitor with offline integration tests.
 - **CLI Phase 1 commands (`crates/shade-cli/src/main.rs`):** Add `probe` (`--proxy`, `--geoip`) and `gateway` (`--port`, `--proxy`, `--geoip`, `--interval`, `--allow-ipv6-leak`) commands with unit tests.
