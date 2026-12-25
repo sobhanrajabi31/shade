@@ -36,6 +36,15 @@ const LOGO_LINES: [&str; 6] = [
 
 const BOX_INNER_WIDTH: usize = 64;
 
+/// ANSI sequence to clear viewport, scrollback buffer, and reset cursor to home.
+pub const CLEAR_SCREEN_SEQ: &str = "\x1b[2J\x1b[3J\x1b[H";
+
+pub fn clear_screen() {
+    use std::io::Write;
+    print!("{CLEAR_SCREEN_SEQ}");
+    let _ = std::io::stdout().flush();
+}
+
 /// Enable UTF-8 output, VT100 TrueColor ANSI sequences, and window title on Windows.
 pub fn init_console() {
     #[cfg(windows)]
@@ -222,6 +231,12 @@ pub fn pause_for_enter() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clear_screen_seq_resets_cursor_and_viewport() {
+        assert!(CLEAR_SCREEN_SEQ.contains("\x1b[2J"));
+        assert!(CLEAR_SCREEN_SEQ.contains("\x1b[H"));
+    }
 
     #[test]
     fn banner_contains_brand_and_version() {

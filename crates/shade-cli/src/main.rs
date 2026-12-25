@@ -310,11 +310,17 @@ fn run_gateway(
 
 fn run_interactive() {
     let cfg = SessionConfig::default();
-    ui::print_banner(&version_string());
-    ui::print_posture_panel(&cfg);
+    let ver = version_string();
+    let mut redraw = true;
 
     loop {
-        ui::print_menu();
+        if redraw {
+            ui::clear_screen();
+            ui::print_banner(&ver);
+            ui::print_posture_panel(&cfg);
+            ui::print_menu();
+            redraw = false;
+        }
         let Some(choice) = ui::prompt("Select option [0-4]: ") else {
             break;
         };
@@ -324,6 +330,7 @@ fn run_interactive() {
                 ui::print_section("Egress IP & IPv6 Leak Probe");
                 run_probe(None, None);
                 ui::pause_for_enter();
+                redraw = true;
             }
             "2" => {
                 ui::print_section("Start Fail-Closed SOCKS5 Gateway");
@@ -336,6 +343,7 @@ fn run_interactive() {
                         Err(_) => {
                             ui::print_err("Invalid port number.");
                             ui::pause_for_enter();
+                            redraw = true;
                             continue;
                         }
                     }
@@ -349,6 +357,7 @@ fn run_interactive() {
                 };
                 let _ = run_gateway(port, proxy, None, 5, false, None, false);
                 ui::pause_for_enter();
+                redraw = true;
             }
             "3" => {
                 ui::print_section("Probe with Offline GeoIP (.mmdb)");
@@ -361,11 +370,13 @@ fn run_interactive() {
                     run_probe(None, Some(PathBuf::from(path_in)));
                 }
                 ui::pause_for_enter();
+                redraw = true;
             }
             "4" => {
                 ui::print_section("CLI Usage & Commands");
                 print_help();
                 ui::pause_for_enter();
+                redraw = true;
             }
             other => {
                 ui::print_warn("input:", &format!("unknown option '{other}'"));
