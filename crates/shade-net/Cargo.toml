@@ -1,0 +1,10 @@
+[package]
+name = "shade-net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+shade-core = { path = "../shade-core" }
+ureq = { version = "2.10", default-features = false, features = ["tls", "socks-proxy"] }

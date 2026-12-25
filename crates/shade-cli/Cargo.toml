@@ -1,0 +1,15 @@
+[package]
+name = "shade-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "shade"
+path = "src/main.rs"
+
+[dependencies]
+shade-core = { path = "../shade-core" }
+shade-geo = { path = "../shade-geo" }
+shade-net = { path = "../shade-net" }

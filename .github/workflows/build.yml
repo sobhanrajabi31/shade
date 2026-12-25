@@ -1,0 +1,643 @@
+name: SHADE Cross Platform Build
+
+on:
+  workflow_dispatch:
+
+  push:
+    branches:
+      - main
+      - master
+      - 'feat/**'
+      - 'fix/**'
+      - 'hotfix/**'
+      - 'stage/**'
+
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+  actions: write
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  version:
+    name: Verify version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+      tag: ${{ steps.read.outputs.tag }}
+      prerelease: ${{ steps.read.outputs.prerelease }}
+      title: ${{ steps.read.outputs.title }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Extract and verify version
+        id: read
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          VERSION=$(grep -E '^version\s*=\s*"' Cargo.toml | head -n1 | sed -E 's/^version\s*=\s*"([^"]+)".*/\1/')
+          if [ -z "$VERSION" ]; then
+            echo "Failed to read version from Cargo.toml" >&2
+            exit 1
+          fi
+
+          BRANCH="${GITHUB_REF_NAME}"
+          if [[ "$BRANCH" == "main" || "$BRANCH" == "master" || "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            TAG="v${VERSION}"
+            PRERELEASE="false"
+            TITLE="S·H·A·D·E v${VERSION}"
+          else
+            TAG="v${VERSION}-test"
+            PRERELEASE="true"
+            TITLE="S·H·A·D·E v${VERSION} (Test Pre-Release — ${BRANCH})"
+          fi
+
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "title=${TITLE}" >> "$GITHUB_OUTPUT"
+          echo "Detected Branch=${BRANCH} Version=${VERSION} Tag=${TAG} PreRelease=${PRERELEASE}"
+
+  build:
+    name: ${{ matrix.name }}
+    needs: version
+
+    runs-on: ${{ matrix.runner }}
+
+    timeout-minutes: 90
+
+    env:
+      SHADE_PRERELEASE: ${{ needs.version.outputs.prerelease }}
+
+    strategy:
+      fail-fast: false
+
+      matrix:
+        include:
+          - name: Windows x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            artifact: SHADE-Windows-x64
+
+          - name: Linux x64
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            artifact: SHADE-Linux-x64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            pkg-config \
+            libssl-dev
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Environment
+        run: |
+          rustc --version
+          cargo --version
+
+      - name: Check source
+        run: >
+          cargo check
+          --workspace
+          --target ${{ matrix.target }}
+
+      - name: Run tests
+        run: >
+          cargo test
+          --workspace
+          --target ${{ matrix.target }}
+
+      - name: Build release
+        run: >
+          cargo build
+          --release
+          --workspace
+          --target ${{ matrix.target }}
+
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force package, dist
+
+          Copy-Item `
+            "target/${{ matrix.target }}/release/shade.exe" `
+            "package/shade.exe"
+
+          Copy-Item README.md package/
+          Copy-Item LICENSE package/
+
+          Compress-Archive `
+            -Path "package/*" `
+            -DestinationPath "dist/SHADE-Windows-x64.zip" `
+            -Force
+
+          $hash = Get-FileHash `
+            "dist/SHADE-Windows-x64.zip" `
+            -Algorithm SHA256
+
+          "$($hash.Hash)  SHADE-Windows-x64.zip" |
+            Set-Content "dist/SHA256.txt"
+
+      - name: Package Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -e
+
+          mkdir -p package dist
+
+          cp \
+            "target/${{ matrix.target }}/release/shade" \
+            package/shade
+
+          chmod +x package/shade
+
+          cp README.md LICENSE package/
+          if [ -f icons/icon.png ]; then
+            cp icons/icon.png package/
+          fi
+
+          tar -czf \
+            dist/SHADE-Linux-x64.tar.gz \
+            -C package .
+
+          cd dist
+
+          sha256sum \
+            SHADE-Linux-x64.tar.gz \
+            > SHA256.txt
+
+      - name: Upload build
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/
+          retention-days: 7
+          if-no-files-found: error
+
+  build-macos:
+    name: ${{ matrix.name }}
+    needs: [version, release]
+
+    runs-on: ${{ matrix.runner }}
+
+    timeout-minutes: 15
+
+    env:
+      SHADE_PRERELEASE: ${{ needs.version.outputs.prerelease }}
+
+    strategy:
+      fail-fast: false
+
+      matrix:
+        include:
+          - name: macOS Apple Silicon
+            runner: macos-latest
+            target: aarch64-apple-darwin
+            artifact: SHADE-macOS-ARM64
+
+          - name: macOS Intel
+            runner: macos-latest
+            target: x86_64-apple-darwin
+            artifact: SHADE-macOS-Intel
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Environment
+        run: |
+          rustc --version
+          cargo --version
+
+      - name: Check source
+        run: >
+          cargo check
+          --workspace
+          --target ${{ matrix.target }}
+
+      - name: Run tests
+        if: matrix.target != 'x86_64-apple-darwin'
+        run: >
+          cargo test
+          --workspace
+          --target ${{ matrix.target }}
+
+      - name: Build release
+        run: >
+          cargo build
+          --release
+          --workspace
+          --target ${{ matrix.target }}
+
+      - name: Package macOS
+        shell: bash
+        env:
+          APP_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -e
+
+          APP="SHADE.app"
+
+          mkdir -p "$APP/Contents/MacOS"
+          mkdir -p "$APP/Contents/Resources"
+          mkdir -p dist
+
+          cp \
+            "target/${{ matrix.target }}/release/shade" \
+            "$APP/Contents/MacOS/shade"
+
+          chmod +x "$APP/Contents/MacOS/shade"
+
+          ICON_ENTRY=""
+          if [ -f icons/icon.icns ]; then
+            cp icons/icon.icns "$APP/Contents/Resources/icon.icns"
+            ICON_ENTRY=$'  <key>CFBundleIconFile</key>\n  <string>icon.icns</string>'
+          fi
+
+          cat > "$APP/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC
+            "-//Apple//DTD PLIST 1.0//EN"
+            "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>SHADE</string>
+            <key>CFBundleDisplayName</key>
+            <string>S·H·A·D·E</string>
+            <key>CFBundleExecutable</key>
+            <string>shade</string>
+            <key>CFBundleIdentifier</key>
+            <string>io.github.sobhanrajabi31.shade</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleVersion</key>
+            <string>${APP_VERSION}</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${APP_VERSION}</string>
+          ${ICON_ENTRY}
+            <key>NSHighResolutionCapable</key>
+            <true/>
+          </dict>
+          </plist>
+          PLIST
+
+          plutil -lint "$APP/Contents/Info.plist"
+
+          codesign --force --deep --sign - "$APP"
+
+          ditto -c -k --keepParent \
+            "$APP" \
+            "dist/${{ matrix.artifact }}.zip"
+
+          cd dist
+
+          shasum -a 256 \
+            "${{ matrix.artifact }}.zip" \
+            > SHA256.txt
+
+      - name: Upload build
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/
+          retention-days: 7
+          if-no-files-found: error
+
+  source:
+    name: Source archive
+    needs: version
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Generate source ZIP
+        run: |
+          git archive \
+            --format=zip \
+            --prefix="SHADE-${{ needs.version.outputs.version }}/" \
+            --output=SHADE-Source.zip \
+            HEAD
+
+      - name: Upload source
+        uses: actions/upload-artifact@v6
+        with:
+          name: SHADE-Source
+          path: SHADE-Source.zip
+          retention-days: 7
+
+  release:
+    name: Tag & GitHub Release
+    needs: [version, build, source]
+    runs-on: ubuntu-latest
+    if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/feat/') || startsWith(github.ref, 'refs/heads/fix/') || startsWith(github.ref, 'refs/heads/hotfix/') || startsWith(github.ref, 'refs/heads/stage/'))) || github.event_name == 'workflow_dispatch'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Download Windows artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: SHADE-Windows-x64
+          path: artifacts/SHADE-Windows-x64
+
+      - name: Download Linux artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: SHADE-Linux-x64
+          path: artifacts/SHADE-Linux-x64
+
+      - name: Download Source artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: SHADE-Source
+          path: artifacts/SHADE-Source
+
+      - name: Prepare release assets and notes
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          mkdir -p release-assets
+          cp artifacts/SHADE-Windows-x64/SHADE-Windows-x64.zip release-assets/
+          cp artifacts/SHADE-Linux-x64/SHADE-Linux-x64.tar.gz release-assets/
+          cp artifacts/SHADE-Source/SHADE-Source.zip release-assets/
+
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+
+          NOTES=""
+          if [ -f CHANGELOG.md ]; then
+            NOTES=$(awk -v ver="$VERSION" '
+              index($0, "## [" ver "]") == 1 { flag=1; next }
+              flag && /^## \[/ { exit }
+              flag { print }
+            ' CHANGELOG.md | sed '/./,$!d')
+          fi
+
+          if [ -z "$NOTES" ]; then
+            NOTES=$(git log -n 10 --pretty=format:"- %s (%h)")
+          fi
+
+          {
+            if [ "$PRERELEASE" = "true" ]; then
+              echo "> **Test Pre-Release** · Branch: \`${BRANCH}\` · Commit: \`$(git rev-parse --short HEAD)\`"
+              echo ""
+            fi
+            echo "\`${TAG}\` · Windows x64 · Linux x64 · Source Archive"
+            echo ""
+            echo "> *(macOS builds attach automatically once macOS runners complete, or via \"Build & Attach macOS to Release\")*"
+            echo ""
+            echo "$NOTES"
+          } > release_notes.md
+
+      - name: Delete matching pre-release before official release
+        if: needs.version.outputs.prerelease == 'false'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          PREFIX="v${VERSION}-"
+          MATCHING_TAGS=$(gh release list --limit 100 --json tagName,isPrerelease \
+            | jq -r --arg prefix "$PREFIX" '.[] | select(.isPrerelease and (.tagName | startswith($prefix))) | .tagName')
+
+          if [ -n "$MATCHING_TAGS" ]; then
+            while IFS= read -r PRE_TAG; do
+              [ -z "$PRE_TAG" ] && continue
+              echo "Deleting pre-release and tag ${PRE_TAG} before publishing v${VERSION}..."
+              gh release delete "$PRE_TAG" --cleanup-tag --yes
+            done <<< "$MATCHING_TAGS"
+          else
+            echo "No matching pre-release found for v${VERSION}."
+          fi
+
+          if git ls-remote --exit-code --tags origin "refs/tags/v${VERSION}-test" >/dev/null 2>&1; then
+            echo "Deleting leftover pre-release tag v${VERSION}-test..."
+            git push origin --delete "v${VERSION}-test" || true
+          fi
+
+      - name: Publish Tag & GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+          TITLE: ${{ needs.version.outputs.title }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ "$PRERELEASE" = "true" ]; then
+              echo "Pre-release $TAG exists; deleting release and tag before recreating..."
+              gh release delete "$TAG" --cleanup-tag --yes
+              sleep 2
+              gh release create "$TAG" release-assets/* \
+                --target "$GITHUB_SHA" \
+                --title "$TITLE" \
+                --notes-file release_notes.md \
+                --prerelease
+            else
+              echo "Release $TAG exists; updating tag, notes, and assets..."
+              git tag -a -f "$TAG" "$GITHUB_SHA" -m "$TITLE"
+              git push origin "refs/tags/$TAG" --force
+              EXISTING_ASSETS=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+              if [ -n "$EXISTING_ASSETS" ]; then
+                while IFS= read -r name; do
+                  [ -z "$name" ] && continue
+                  gh release delete-asset "$TAG" "$name" --yes 2>/dev/null || true
+                done <<< "$EXISTING_ASSETS"
+              fi
+              sleep 2
+              gh release upload "$TAG" release-assets/* --clobber
+              gh release edit "$TAG" --title "$TITLE" --notes-file release_notes.md
+            fi
+          else
+            echo "Creating new tag & release $TAG..."
+            FLAGS=""
+            if [ "$PRERELEASE" = "true" ]; then
+              FLAGS="--prerelease"
+            fi
+            gh release create "$TAG" release-assets/* \
+              --target "$GITHUB_SHA" \
+              --title "$TITLE" \
+              --notes-file release_notes.md \
+              $FLAGS
+          fi
+
+      - name: Sync README latest official release version
+        if: success() && needs.version.outputs.prerelease == 'false'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+
+          if [ ! -f README.md ]; then
+            exit 0
+          fi
+
+          LATEST_TAG=$(gh release list --exclude-pre-releases --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // ""')
+          if [ -z "$LATEST_TAG" ]; then
+            LATEST_TAG="$TAG"
+          fi
+
+          git pull --rebase origin "${GITHUB_REF_NAME}" || true
+          LC_ALL=C.UTF-8 sed -i "0,/^# S·H·A·D·E/s|^# S·H·A·D·E.*|# S·H·A·D·E \`${LATEST_TAG}\`|" README.md
+
+          if ! git diff --quiet README.md; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add README.md
+            git commit -m "docs(readme): sync latest release version ${LATEST_TAG} [skip ci]"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+
+  attach-macos:
+    name: Attach macOS to Release
+    needs: [version, release, build-macos]
+    if: needs.release.result == 'success' && needs.build-macos.result == 'success'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download macOS ARM64 artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: SHADE-macOS-ARM64
+          path: macos-artifacts/SHADE-macOS-ARM64
+
+      - name: Download macOS Intel artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: SHADE-macOS-Intel
+          path: macos-artifacts/SHADE-macOS-Intel
+
+      - name: Attach macOS assets and update SHA256SUMS.txt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+
+          mkdir -p existing-assets checksum-dir
+          gh release download "$TAG" -D existing-assets
+
+          for f in existing-assets/*; do
+            [ -f "$f" ] || continue
+            name="$(basename "$f")"
+            case "$name" in
+              SHA256SUMS.txt|SHADE-macOS-ARM64.zip|SHADE-macOS-Intel.zip) continue ;;
+              *) cp "$f" checksum-dir/ ;;
+            esac
+          done
+
+          cp macos-artifacts/SHADE-macOS-ARM64/SHADE-macOS-ARM64.zip checksum-dir/
+          cp macos-artifacts/SHADE-macOS-Intel/SHADE-macOS-Intel.zip checksum-dir/
+
+          (cd checksum-dir && sha256sum * > SHA256SUMS.txt)
+
+          gh release delete-asset "$TAG" SHADE-macOS-ARM64.zip --yes 2>/dev/null || true
+          gh release delete-asset "$TAG" SHADE-macOS-Intel.zip --yes 2>/dev/null || true
+          gh release delete-asset "$TAG" SHA256SUMS.txt --yes 2>/dev/null || true
+          sleep 2
+
+          gh release upload "$TAG" \
+            checksum-dir/SHADE-macOS-ARM64.zip \
+            checksum-dir/SHADE-macOS-Intel.zip \
+            checksum-dir/SHA256SUMS.txt \
+            --clobber
+
+          gh release view "$TAG" --json body --jq '.body' > current_notes.md
+          awk -v tag="$TAG" '
+            index($0, "`" tag "` · ") == 1 {
+              print "`" tag "` · Windows x64 · Linux x64 · macOS ARM64 · macOS Intel · Source Archive"
+              next
+            }
+            index($0, "macOS builds attach automatically") > 0 { next }
+            index($0, "macOS builds deferred due to GitHub runner capacity") > 0 { next }
+            { print }
+          ' current_notes.md > updated_notes.md
+          gh release edit "$TAG" --notes-file updated_notes.md
+
+  cleanup:
+    name: Cleanup old workflow runs
+    needs: [version, build, build-macos, source, release, attach-macos]
+    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Cleanup old workflow runs & artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          CURRENT_RUN_ID="${{ github.run_id }}"
+          WORKFLOW_ID=$(gh api "repos/${{ github.repository }}/actions/runs/${CURRENT_RUN_ID}" --jq '.workflow_id')
+          echo "Cleaning up completed previous runs for workflow $WORKFLOW_ID (keeping run $CURRENT_RUN_ID)..."
+          gh api --paginate "repos/${{ github.repository }}/actions/workflows/${WORKFLOW_ID}/runs?per_page=100" \
+            --jq ".workflow_runs[] | select(.id != ${CURRENT_RUN_ID} and .status == \"completed\") | .id" \
+            | while read -r RUN_ID; do
+                [ -z "$RUN_ID" ] && continue
+                echo "Deleting old run $RUN_ID (and its artifacts)..."
+                gh api -X DELETE "repos/${{ github.repository }}/actions/runs/${RUN_ID}" || true
+              done
