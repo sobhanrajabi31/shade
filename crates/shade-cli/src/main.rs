@@ -1,3 +1,5 @@
+mod ui;
+
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -13,6 +15,7 @@ use shade_net::{
 
 #[derive(Debug, PartialEq, Eq)]
 enum CliAction {
+    Interactive,
     Version,
     Help,
     Status,
@@ -33,7 +36,7 @@ enum CliAction {
 
 fn parse_args(args: &[String]) -> Result<CliAction, String> {
     let Some(cmd) = args.first().map(String::as_str) else {
-        return Ok(CliAction::Status);
+        return Ok(CliAction::Interactive);
     };
     match cmd {
         "status" => Ok(CliAction::Status),
@@ -161,70 +164,233 @@ fn print_geoip(path: Option<&PathBuf>, ip: IpAddr) {
     match GeoDatabase::from_file(db_path) {
         Ok(db) => match db.lookup(ip) {
             Ok(Some(geo)) => {
-                println!(
-                    "geoip:        {} / {} | tz={} | locale={} | accept={}",
-                    geo.country_code, geo.city, geo.timezone, geo.locale, geo.accept_language
+                ui::print_ok(
+                    "geoip:",
+                    &format!(
+                        "{} / {} | tz={} | locale={} | accept={}",
+                        geo.country_code, geo.city, geo.timezone, geo.locale, geo.accept_language
+                    ),
                 );
             }
-            Ok(None) => println!("geoip:        no record for {ip}"),
-            Err(err) => eprintln!("geoip lookup failed: {err}"),
+            Ok(None) => ui::print_warn("geoip:", &format!("no record for {ip}")),
+            Err(err) => ui::print_err(&format!("geoip lookup failed: {err}")),
         },
-        Err(err) => eprintln!("geoip open failed: {err}"),
+        Err(err) => ui::print_err(&format!("geoip open failed: {err}")),
+    }
+}
+
+fn print_help() {
+    println!("S·H·A·D·E {} — Stealth Hardened Anti-Detect Engine", version_string());
+    println!();
+    println!("Usage: shade [COMMAND]");
+    println!();
+    println!("Commands:");
+    println!("  (no args)       Launch interactive tactical console");
+    println!("  status          Show session defaults and Kill-Switch state");
+    println!("  probe           Probe egress IPv4/IPv6 leak status and optional MMDB GeoIP");
+    println!("                  [--proxy <url>] [--geoip <path.mmdb>]");
+    println!("  gateway         Start fail-closed local SOCKS5 gateway + VPN drift watchdog");
+    println!("                  [--port <u16>] [--proxy <url>] [--geoip <path.mmdb>]");
+    println!("                  [--interval <secs>] [--allow-ipv6-leak]");
+    println!("                  [--doh-url <https://...>] [--system-dns]");
+    println!("  -V, --version   Print version");
+    println!("  -h, --help      Print help");
+}
+
+fn run_probe(proxy: Option<String>, geoip: Option<PathBuf>) -> bool {
+    let mode = network_mode_from(proxy);
+    let probe = match HttpsEgressProbe::new(&mode, Duration::from_secs(5)) {
+        Ok(p) => p,
+        Err(err) => {
+            ui::print_err(&err.to_string());
+            return false;
+        }
+    };
+    match probe.probe_ipv4() {
+        Ok(v4) => {
+            ui::print_ok("egress_ipv4:", &v4.to_string());
+            match probe.probe_ipv6() {
+                Ok(Some(v6)) => ui::print_err(&format!("ipv6_leak: DETECTED ({v6})")),
+                Ok(None) => ui::print_ok("ipv6_leak:", "none (safe)"),
+                Err(err) => ui::print_warn("ipv6_check:", &format!("error ({err})")),
+            }
+            print_geoip(geoip.as_ref(), IpAddr::V4(v4));
+            true
+        }
+        Err(err) => {
+            ui::print_err(&format!("probe failed: {err}"));
+            false
+        }
+    }
+}
+
+fn run_gateway(
+    port: u16,
+    proxy: Option<String>,
+    geoip: Option<PathBuf>,
+    interval_secs: u64,
+    allow_ipv6_leak: bool,
+    doh_url: Option<String>,
+    system_dns: bool,
+) -> i32 {
+    let mode = network_mode_from(proxy);
+    let resolver: Arc<dyn DnsResolver> = if system_dns {
+        Arc::new(SystemResolver)
+    } else if let Some(url) = doh_url {
+        match DohResolver::new(vec![url], &mode, Duration::from_secs(5)) {
+            Ok(r) => Arc::new(r),
+            Err(err) => {
+                ui::print_err(&err.to_string());
+                return 1;
+            }
+        }
+    } else {
+        Arc::new(DohResolver::default_tunnel(Duration::from_secs(5)))
+    };
+    let dns_label = if system_dns {
+        "SystemResolver (OS DNS)"
+    } else {
+        "DoH (encrypted, zero OS DNS, zero ECS)"
+    };
+    let probe = match HttpsEgressProbe::new(&mode, Duration::from_secs(5)) {
+        Ok(p) => Arc::new(p),
+        Err(err) => {
+            ui::print_err(&err.to_string());
+            return 1;
+        }
+    };
+    let ks = KillSwitch::new_armed();
+    let (baseline, watchdog) = match VpnWatchdog::start(
+        probe,
+        ks.clone(),
+        WatchdogConfig {
+            interval: Duration::from_secs(interval_secs),
+            max_consecutive_failures: 2,
+            fail_on_ipv6_leak: !allow_ipv6_leak,
+        },
+    ) {
+        Ok(res) => res,
+        Err(err) => {
+            ui::print_err(&format!("Kill-Switch stayed Armed: {err}"));
+            return 1;
+        }
+    };
+    let gw = match GatewayServer::start(
+        GatewayConfig {
+            bind_port: port,
+            network_mode: mode,
+            policy: DestinationPolicy::strict(),
+            resolver,
+            auth: None,
+            connect_timeout: Duration::from_secs(10),
+        },
+        ks.clone(),
+    ) {
+        Ok(h) => h,
+        Err(err) => {
+            ui::print_err(&format!("Failed to start gateway: {err}"));
+            return 1;
+        }
+    };
+
+    ui::print_ok("listening:", &format!("socks5h://{}", gw.local_addr()));
+    ui::print_ok("dns_mode:", dns_label);
+    ui::print_ok("egress_ipv4:", &baseline.ipv4.to_string());
+    print_geoip(geoip.as_ref(), IpAddr::V4(baseline.ipv4));
+    ui::print_ok("kill_switch:", &format!("{:?}", ks.state()));
+
+    while ks.is_open() {
+        thread::sleep(Duration::from_millis(250));
+    }
+    ui::print_err(&format!("Kill-Switch tripped: {:?}", ks.state()));
+    watchdog.stop();
+    gw.shutdown();
+    3
+}
+
+fn run_interactive() {
+    let cfg = SessionConfig::default();
+    ui::print_banner(&version_string());
+    ui::print_posture_panel(&cfg);
+
+    loop {
+        ui::print_menu();
+        let Some(choice) = ui::prompt("Select option [0-4]: ") else {
+            break;
+        };
+        match choice.to_ascii_lowercase().as_str() {
+            "" | "0" | "q" | "exit" => break,
+            "1" => {
+                ui::print_section("Egress IP & IPv6 Leak Probe");
+                run_probe(None, None);
+                ui::pause_for_enter();
+            }
+            "2" => {
+                ui::print_section("Start Fail-Closed SOCKS5 Gateway");
+                let port_str = ui::prompt("Local port [9055]: ").unwrap_or_default();
+                let port = if port_str.is_empty() {
+                    9055
+                } else {
+                    match port_str.parse::<u16>() {
+                        Ok(p) => p,
+                        Err(_) => {
+                            ui::print_err("Invalid port number.");
+                            ui::pause_for_enter();
+                            continue;
+                        }
+                    }
+                };
+                let proxy_in = ui::prompt("Upstream proxy (blank = System VPN Tunnel): ")
+                    .unwrap_or_default();
+                let proxy = if proxy_in.is_empty() {
+                    None
+                } else {
+                    Some(proxy_in)
+                };
+                let _ = run_gateway(port, proxy, None, 5, false, None, false);
+                ui::pause_for_enter();
+            }
+            "3" => {
+                ui::print_section("Probe with Offline GeoIP (.mmdb)");
+                let Some(path_in) = ui::prompt("Path to .mmdb file: ") else {
+                    break;
+                };
+                if path_in.is_empty() {
+                    ui::print_warn("geoip:", "no path entered");
+                } else {
+                    run_probe(None, Some(PathBuf::from(path_in)));
+                }
+                ui::pause_for_enter();
+            }
+            "4" => {
+                ui::print_section("CLI Usage & Commands");
+                print_help();
+                ui::pause_for_enter();
+            }
+            other => {
+                ui::print_warn("input:", &format!("unknown option '{other}'"));
+            }
+        }
     }
 }
 
 fn main() {
+    ui::init_console();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match parse_args(&args) {
+        Ok(CliAction::Interactive) => run_interactive(),
         Ok(CliAction::Version) => {
             println!("S·H·A·D·E {}", version_string());
         }
-        Ok(CliAction::Help) => {
-            println!("S·H·A·D·E {} — Stealth Hardened Anti-Detect Engine", version_string());
-            println!();
-            println!("Usage: shade [COMMAND]");
-            println!();
-            println!("Commands:");
-            println!("  status          Show session defaults and Kill-Switch state (default)");
-            println!("  probe           Probe egress IPv4/IPv6 leak status and optional MMDB GeoIP");
-            println!("                  [--proxy <url>] [--geoip <path.mmdb>]");
-            println!("  gateway         Start fail-closed local SOCKS5 gateway + VPN drift watchdog");
-            println!("                  [--port <u16>] [--proxy <url>] [--geoip <path.mmdb>]");
-            println!("                  [--interval <secs>] [--allow-ipv6-leak]");
-            println!("                  [--doh-url <https://...>] [--system-dns]");
-            println!("  -V, --version   Print version");
-            println!("  -h, --help      Print help");
-        }
+        Ok(CliAction::Help) => print_help(),
         Ok(CliAction::Status) => {
             let cfg = SessionConfig::default();
-            println!("S·H·A·D·E {}", version_string());
-            println!("network_mode: {:?}", cfg.network_mode);
-            println!("kill_switch:  {:?}", cfg.kill_switch);
-            println!("zero_trace:   {}", cfg.zero_trace);
+            ui::print_banner(&version_string());
+            ui::print_posture_panel(&cfg);
         }
         Ok(CliAction::Probe { proxy, geoip }) => {
-            let mode = network_mode_from(proxy);
-            let probe = match HttpsEgressProbe::new(&mode, Duration::from_secs(5)) {
-                Ok(p) => p,
-                Err(err) => {
-                    eprintln!("{err}");
-                    std::process::exit(1);
-                }
-            };
-            match probe.probe_ipv4() {
-                Ok(v4) => {
-                    println!("egress_ipv4:  {v4}");
-                    match probe.probe_ipv6() {
-                        Ok(Some(v6)) => println!("ipv6_leak:    DETECTED ({v6})"),
-                        Ok(None) => println!("ipv6_leak:    none"),
-                        Err(err) => eprintln!("ipv6_check:   error ({err})"),
-                    }
-                    print_geoip(geoip.as_ref(), IpAddr::V4(v4));
-                }
-                Err(err) => {
-                    eprintln!("probe failed: {err}");
-                    std::process::exit(1);
-                }
+            if !run_probe(proxy, geoip) {
+                std::process::exit(1);
             }
         }
         Ok(CliAction::Gateway {
@@ -236,82 +402,19 @@ fn main() {
             doh_url,
             system_dns,
         }) => {
-            let mode = network_mode_from(proxy);
-            let resolver: Arc<dyn DnsResolver> = if system_dns {
-                Arc::new(SystemResolver)
-            } else if let Some(url) = doh_url {
-                match DohResolver::new(vec![url], &mode, Duration::from_secs(5)) {
-                    Ok(r) => Arc::new(r),
-                    Err(err) => {
-                        eprintln!("{err}");
-                        std::process::exit(1);
-                    }
-                }
-            } else {
-                Arc::new(DohResolver::default_tunnel(Duration::from_secs(5)))
-            };
-            let dns_label = if system_dns {
-                "SystemResolver (OS DNS)"
-            } else {
-                "DoH (encrypted, zero OS DNS, zero ECS)"
-            };
-            let probe = match HttpsEgressProbe::new(&mode, Duration::from_secs(5)) {
-                Ok(p) => Arc::new(p),
-                Err(err) => {
-                    eprintln!("{err}");
-                    std::process::exit(1);
-                }
-            };
-            let ks = KillSwitch::new_armed();
-            let (baseline, watchdog) = match VpnWatchdog::start(
-                probe,
-                ks.clone(),
-                WatchdogConfig {
-                    interval: Duration::from_secs(interval_secs),
-                    max_consecutive_failures: 2,
-                    fail_on_ipv6_leak: !allow_ipv6_leak,
-                },
-            ) {
-                Ok(res) => res,
-                Err(err) => {
-                    eprintln!("Kill-Switch stayed Armed: {err}");
-                    std::process::exit(1);
-                }
-            };
-            let gw = match GatewayServer::start(
-                GatewayConfig {
-                    bind_port: port,
-                    network_mode: mode,
-                    policy: DestinationPolicy::strict(),
-                    resolver,
-                    auth: None,
-                    connect_timeout: Duration::from_secs(10),
-                },
-                ks.clone(),
-            ) {
-                Ok(h) => h,
-                Err(err) => {
-                    eprintln!("Failed to start gateway: {err}");
-                    std::process::exit(1);
-                }
-            };
-
-            println!("S·H·A·D·E {} gateway listening on socks5h://{}", version_string(), gw.local_addr());
-            println!("dns_mode:     {dns_label}");
-            println!("egress_ipv4:  {}", baseline.ipv4);
-            print_geoip(geoip.as_ref(), IpAddr::V4(baseline.ipv4));
-            println!("kill_switch:  {:?}", ks.state());
-
-            while ks.is_open() {
-                thread::sleep(Duration::from_millis(250));
-            }
-            eprintln!("Kill-Switch tripped: {:?}", ks.state());
-            watchdog.stop();
-            gw.shutdown();
-            std::process::exit(3);
+            let code = run_gateway(
+                port,
+                proxy,
+                geoip,
+                interval_secs,
+                allow_ipv6_leak,
+                doh_url,
+                system_dns,
+            );
+            std::process::exit(code);
         }
         Err(msg) => {
-            eprintln!("{msg}");
+            ui::print_err(&msg);
             eprintln!("Run `shade --help` for usage.");
             std::process::exit(2);
         }
@@ -328,7 +431,7 @@ mod tests {
 
     #[test]
     fn parses_known_cli_flags() {
-        assert_eq!(parse_args(&vec_args(&[])), Ok(CliAction::Status));
+        assert_eq!(parse_args(&vec_args(&[])), Ok(CliAction::Interactive));
         assert_eq!(parse_args(&vec_args(&["status"])), Ok(CliAction::Status));
         assert_eq!(parse_args(&vec_args(&["-V"])), Ok(CliAction::Version));
         assert_eq!(parse_args(&vec_args(&["--version"])), Ok(CliAction::Version));

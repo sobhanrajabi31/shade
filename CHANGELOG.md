@@ -2,6 +2,10 @@
 
 All notable changes to S·H·A·D·E follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.1] - 2026-12-25
+
+- **Interactive TrueColor console (`crates/shade-cli/src/ui.rs`, `main.rs`):** Add Win32 UTF-8 + VT100 TrueColor initialization (`SetConsoleOutputCP(65001)`, `ENABLE_VIRTUAL_TERMINAL_PROCESSING`, `SetConsoleTitleW`), multi-tone 3D gradient `S·H·A·D·E` block banner, security posture panel, and interactive no-arg menu (`[1]` probe, `[2]` gateway, `[3]` offline GeoIP, `[4]` CLI help, `[0]`/`Enter` exit) so launching `shade.exe` stays open until exited.
+
 ## [0.1.0] - 2026-12-25
 
 - **Tunnel-safe DoH resolver (`crates/shade-net/src/dns.rs`, `policy.rs`, `upstream.rs`, `socks5.rs`, `crates/shade-cli/src/main.rs`):** Add RFC 8484 encrypted DoH resolver using IP-literal defaults (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`), `ARCOUNT = 0` (zero ECS), RAM-only TTL cache (`30–300s`), anti-DNS-rebinding validation (`validate_resolved_ipv4`), CLI `--doh-url`/`--system-dns` flags, and offline unit/integration tests.

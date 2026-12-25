@@ -1,0 +1,234 @@
+//! Multi-tone TrueColor terminal banner and console helpers for S·H·A·D·E.
+
+use shade_core::SessionConfig;
+
+const RESET: &str = "\x1b[0m";
+const BOLD: &str = "\x1b[1m";
+const DIM: &str = "\x1b[2m";
+
+// Multi-tone palette: deep steel frame, cyan->cobalt->indigo 3D logo gradient.
+const FRAME: &str = "\x1b[38;2;44;64;89m";
+const SLATE: &str = "\x1b[38;2;139;157;181m";
+const WHITE: &str = "\x1b[38;2;232;238;246m";
+const CYAN: &str = "\x1b[38;2;56;189;248m";
+const EMERALD: &str = "\x1b[38;2;52;211;153m";
+const AMBER: &str = "\x1b[38;2;251;191;36m";
+const CRIMSON: &str = "\x1b[38;2;251;113;133m";
+const INDIGO: &str = "\x1b[38;2;129;140;248m";
+
+const GRADIENT: [&str; 6] = [
+    "\x1b[38;2;125;211;252m", // icy sky
+    "\x1b[38;2;56;189;248m",  // bright cyan
+    "\x1b[38;2;14;165;233m",  // electric azure
+    "\x1b[38;2;59;130;246m",  // cobalt blue
+    "\x1b[38;2;99;102;241m",  // indigo
+    "\x1b[38;2;139;92;246m",  // deep violet
+];
+
+const LOGO_LINES: [&str; 6] = [
+    "███████╗██╗  ██╗ █████╗ ██████╗ ███████╗",
+    "██╔════╝██║  ██║██╔══██╗██╔══██╗██╔════╝",
+    "███████╗███████║███████║██║  ██║█████╗  ",
+    "╚════██║██╔══██║██╔══██║██║  ██║██╔══╝  ",
+    "███████║██║  ██║██║  ██║██████╔╝███████╗",
+    "╚══════╝╚═╝  ╚═╝╚═╝  ╚═╝╚═════╝ ╚══════╝",
+];
+
+const BOX_INNER_WIDTH: usize = 64;
+
+/// Enable UTF-8 output, VT100 TrueColor ANSI sequences, and window title on Windows.
+pub fn init_console() {
+    #[cfg(windows)]
+    {
+        const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+        const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
+        const CP_UTF8: u32 = 65001;
+
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn SetConsoleOutputCP(w_code_page_id: u32) -> i32;
+            fn GetStdHandle(n_std_handle: u32) -> isize;
+            fn GetConsoleMode(h_console_handle: isize, lp_mode: *mut u32) -> i32;
+            fn SetConsoleMode(h_console_handle: isize, dw_mode: u32) -> i32;
+            fn SetConsoleTitleW(lp_console_title: *const u16) -> i32;
+        }
+
+        let title: Vec<u16> = "S·H·A·D·E — Stealth Hardened Anti-Detect Engine\0"
+            .encode_utf16()
+            .collect();
+
+        unsafe {
+            SetConsoleOutputCP(CP_UTF8);
+            let handle = GetStdHandle(STD_OUTPUT_HANDLE);
+            if handle != 0 && handle != -1 {
+                let mut mode: u32 = 0;
+                if GetConsoleMode(handle, &mut mode) != 0 {
+                    SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+                }
+            }
+            SetConsoleTitleW(title.as_ptr());
+        }
+    }
+}
+
+fn colorize_logo_line(line: &str, base_color: &str) -> String {
+    let mut out = String::with_capacity(line.len() * 2);
+    for ch in line.chars() {
+        match ch {
+            '█' => {
+                out.push_str(base_color);
+                out.push(ch);
+            }
+            '╔' | '═' | '╗' | '║' | '╚' | '╝' => {
+                out.push_str(FRAME);
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out.push_str(RESET);
+    out
+}
+
+fn centered_line(content: &str, visible_len: usize) -> String {
+    let pad_total = BOX_INNER_WIDTH.saturating_sub(visible_len);
+    let left = pad_total / 2;
+    let right = pad_total - left;
+    format!(
+        "{FRAME}║{RESET}{}{content}{}{FRAME}║{RESET}\n",
+        " ".repeat(left),
+        " ".repeat(right)
+    )
+}
+
+/// Render the framed 3D multi-tone S·H·A·D·E banner.
+pub fn render_banner(version: &str) -> String {
+    let bar = "═".repeat(BOX_INNER_WIDTH);
+    let mut out = String::new();
+    out.push_str(&format!("{FRAME}╔{bar}╗{RESET}\n"));
+    out.push_str(&centered_line("", 0));
+
+    for (idx, line) in LOGO_LINES.iter().enumerate() {
+        let colored = colorize_logo_line(line, GRADIENT[idx]);
+        out.push_str(&centered_line(&colored, line.chars().count()));
+    }
+
+    out.push_str(&centered_line("", 0));
+
+    let spaced = format!("{BOLD}{WHITE}S {CYAN}·{WHITE} H {CYAN}·{WHITE} A {CYAN}·{WHITE} D {CYAN}·{WHITE} E{RESET}");
+    out.push_str(&centered_line(&spaced, "S · H · A · D · E".chars().count()));
+
+    let acronym = format!(
+        "{CYAN}[{BOLD}{WHITE}S{RESET}{CYAN}]{SLATE}tealth \
+         {CYAN}[{BOLD}{WHITE}H{RESET}{CYAN}]{SLATE}ardened \
+         {CYAN}[{BOLD}{WHITE}A{RESET}{CYAN}]{SLATE}nti-\
+         {CYAN}[{BOLD}{WHITE}D{RESET}{CYAN}]{SLATE}etect \
+         {CYAN}[{BOLD}{WHITE}E{RESET}{CYAN}]{SLATE}ngine{RESET}"
+    );
+    out.push_str(&centered_line(
+        &acronym,
+        "[S]tealth [H]ardened [A]nti-[D]etect [E]ngine".len(),
+    ));
+
+    out.push_str(&centered_line("", 0));
+
+    let tags = format!(
+        "{EMERALD}Zero-Trace{SLATE}  ·  {CYAN}IP-Matched{SLATE}  ·  {INDIGO}Ghost Mode{RESET}"
+    );
+    out.push_str(&centered_line(
+        &tags,
+        "Zero-Trace  ·  IP-Matched  ·  Ghost Mode".chars().count(),
+    ));
+
+    let ver_line = format!("{DIM}{SLATE}{version}{RESET}");
+    out.push_str(&centered_line(&ver_line, version.chars().count()));
+    out.push_str(&centered_line("", 0));
+    out.push_str(&format!("{FRAME}╚{bar}╝{RESET}\n"));
+    out
+}
+
+pub fn print_banner(version: &str) {
+    print!("{}", render_banner(version));
+}
+
+pub fn print_posture_panel(cfg: &SessionConfig) {
+    let ks_color = match cfg.kill_switch {
+        shade_core::KillSwitchState::Armed => AMBER,
+        shade_core::KillSwitchState::Open => EMERALD,
+        shade_core::KillSwitchState::Tripped { .. } => CRIMSON,
+    };
+    println!();
+    println!(
+        "  {SLATE}Network Mode{RESET}   {WHITE}{:?}{RESET}",
+        cfg.network_mode
+    );
+    println!(
+        "  {SLATE}Kill-Switch{RESET}    {BOLD}{ks_color}{:?}{RESET} {DIM}{SLATE}(fail-closed){RESET}",
+        cfg.kill_switch
+    );
+    println!(
+        "  {SLATE}DNS Resolver{RESET}   {EMERALD}Encrypted DoH{RESET} {DIM}{SLATE}(zero OS DNS · zero ECS){RESET}"
+    );
+    println!(
+        "  {SLATE}Zero-Trace{RESET}     {EMERALD}{}{RESET}",
+        cfg.zero_trace
+    );
+}
+
+pub fn print_menu() {
+    let rule = "─".repeat(BOX_INNER_WIDTH + 2);
+    println!();
+    println!("{FRAME}{rule}{RESET}");
+    println!("  {BOLD}{CYAN}[1]{RESET} {WHITE}Probe Egress IPv4 & IPv6 Leak{RESET}");
+    println!("  {BOLD}{CYAN}[2]{RESET} {WHITE}Start Fail-Closed SOCKS5 Gateway{RESET} {DIM}{SLATE}(DoH + Kill-Switch){RESET}");
+    println!("  {BOLD}{CYAN}[3]{RESET} {WHITE}Probe with Offline GeoIP (.mmdb){RESET}");
+    println!("  {BOLD}{CYAN}[4]{RESET} {WHITE}Show CLI Usage & Flags{RESET}");
+    println!("  {BOLD}{SLATE}[0]{RESET} {SLATE}Exit (or press Enter){RESET}");
+    println!("{FRAME}{rule}{RESET}");
+}
+
+pub fn print_section(title: &str) {
+    println!();
+    println!("{BOLD}{CYAN}▸ {title}{RESET}");
+}
+
+pub fn print_ok(label: &str, value: &str) {
+    println!("  {SLATE}{label:<14}{RESET} {EMERALD}{value}{RESET}");
+}
+
+pub fn print_warn(label: &str, value: &str) {
+    println!("  {SLATE}{label:<14}{RESET} {AMBER}{value}{RESET}");
+}
+
+pub fn print_err(msg: &str) {
+    eprintln!("  {BOLD}{CRIMSON}✖ {msg}{RESET}");
+}
+
+pub fn prompt(label: &str) -> Option<String> {
+    use std::io::Write;
+    print!("  {CYAN}{label}{RESET}");
+    let _ = std::io::stdout().flush();
+    let mut input = String::new();
+    match std::io::stdin().read_line(&mut input) {
+        Ok(0) | Err(_) => None,
+        Ok(_) => Some(input.trim().to_string()),
+    }
+}
+
+pub fn pause_for_enter() {
+    let _ = prompt("\nPress Enter to continue...");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn banner_contains_brand_and_version() {
+        let rendered = render_banner("v0.1.1-test");
+        assert!(rendered.contains("tealth"));
+        assert!(rendered.contains("Ghost Mode"));
+        assert!(rendered.contains("v0.1.1-test"));
+        assert!(rendered.contains("\x1b[38;2;"));
+    }
+}
