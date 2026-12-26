@@ -309,6 +309,9 @@ fn run_gateway(
 }
 
 fn run_interactive() {
+    if ui::relaunch_in_terminal_if_needed() {
+        return;
+    }
     let cfg = SessionConfig::default();
     let ver = version_string();
     let mut redraw = true;
@@ -364,10 +367,11 @@ fn run_interactive() {
                 let Some(path_in) = ui::prompt("Path to .mmdb file: ") else {
                     break;
                 };
-                if path_in.is_empty() {
+                let path_clean = path_in.trim_matches(|c| c == '"' || c == '\'');
+                if path_clean.is_empty() {
                     ui::print_warn("geoip:", "no path entered");
                 } else {
-                    run_probe(None, Some(PathBuf::from(path_in)));
+                    run_probe(None, Some(PathBuf::from(path_clean)));
                 }
                 ui::pause_for_enter();
                 redraw = true;

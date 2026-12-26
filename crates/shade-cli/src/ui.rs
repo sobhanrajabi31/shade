@@ -45,6 +45,103 @@ pub fn clear_screen() {
     let _ = std::io::stdout().flush();
 }
 
+/// Determine the command-prefix flags required by a Linux terminal emulator.
+pub fn terminal_exec_args(bin: &str) -> &'static [&'static str] {
+    let name = bin.rsplit('/').next().unwrap_or(bin);
+    match name {
+        "gnome-terminal" | "kgx" | "ptyxis" | "kitty" | "foot" => &["--"],
+        "xfce4-terminal" | "mate-terminal" | "terminator" => &["-x"],
+        "wezterm" => &["start", "--"],
+        _ => &["-e"],
+    }
+}
+
+/// On Linux GUI launches (no TTY, graphical session present), spawn a terminal
+/// emulator running `shade` directly so double-clicking opens the console.
+/// Returns `true` if a child terminal was spawned and this process should exit.
+pub fn relaunch_in_terminal_if_needed() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use std::io::IsTerminal;
+        use std::process::Command;
+
+        if std::io::stdin().is_terminal() || std::io::stdout().is_terminal() {
+            return false;
+        }
+        if std::env::var_os("SHADE_IN_TERMINAL").is_some() {
+            return false;
+        }
+        if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
+            return false;
+        }
+        let Ok(exe) = std::env::current_exe() else {
+            return false;
+        };
+
+        let try_spawn = |bin: &str, prefix: &[&str]| -> bool {
+            let mut cmd = Command::new(bin);
+            cmd.args(prefix)
+                .arg(&exe)
+                .env("SHADE_IN_TERMINAL", "1")
+                .env("COLORTERM", "truecolor");
+            if std::env::var_os("TERM").is_none() {
+                cmd.env("TERM", "xterm-256color");
+            }
+            cmd.spawn().is_ok()
+        };
+
+        if let Some(term) = std::env::var("TERMINAL").ok().filter(|s| !s.is_empty()) {
+            let prefix = terminal_exec_args(&term);
+            if try_spawn(&term, prefix) {
+                return true;
+            }
+        }
+
+        const CANDIDATES: &[(&str, &[&str])] = &[
+            ("x-terminal-emulator", &["-e"]),
+            ("gnome-terminal", &["--"]),
+            ("kgx", &["--"]),
+            ("ptyxis", &["--"]),
+            ("konsole", &["-e"]),
+            ("xfce4-terminal", &["-x"]),
+            ("mate-terminal", &["-x"]),
+            ("tilix", &["-e"]),
+            ("alacritty", &["-e"]),
+            ("kitty", &["--"]),
+            ("wezterm", &["start", "--"]),
+            ("foot", &["--"]),
+            ("terminator", &["-x"]),
+            ("lxterminal", &["-e"]),
+            (
+                "xterm",
+                &[
+                    "-fa",
+                    "Monospace",
+                    "-fs",
+                    "11",
+                    "-bg",
+                    "#070a0f",
+                    "-fg",
+                    "#e8eef6",
+                    "-e",
+                ],
+            ),
+        ];
+
+        for &(bin, prefix) in CANDIDATES {
+            if try_spawn(bin, prefix) {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 /// Enable UTF-8 output, VT100 TrueColor ANSI sequences, and window title on Windows.
 pub fn init_console() {
     #[cfg(windows)]
@@ -236,6 +333,15 @@ mod tests {
     fn clear_screen_seq_resets_cursor_and_viewport() {
         assert!(CLEAR_SCREEN_SEQ.contains("\x1b[2J"));
         assert!(CLEAR_SCREEN_SEQ.contains("\x1b[H"));
+    }
+
+    #[test]
+    fn terminal_exec_args_maps_linux_emulators() {
+        assert_eq!(terminal_exec_args("xfce4-terminal"), &["-x"]);
+        assert_eq!(terminal_exec_args("gnome-terminal"), &["--"]);
+        assert_eq!(terminal_exec_args("wezterm"), &["start", "--"]);
+        assert_eq!(terminal_exec_args("konsole"), &["-e"]);
+        assert_eq!(terminal_exec_args("/usr/bin/kitty"), &["--"]);
     }
 
     #[test]

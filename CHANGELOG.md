@@ -5,6 +5,7 @@ All notable changes to S·H·A·D·E follow [Semantic Versioning](https://semver
 ## [0.1.1] - 2026-12-25
 
 - **Interactive TrueColor console (`crates/shade-cli/src/ui.rs`, `main.rs`):** Add Win32 UTF-8 + VT100 TrueColor initialization (`SetConsoleOutputCP(65001)`, `ENABLE_VIRTUAL_TERMINAL_PROCESSING`, `SetConsoleTitleW`), multi-tone 3D gradient `S·H·A·D·E` block banner, security posture panel, screen-clear + full menu redraw after `Press Enter to continue...` (`\x1b[2J\x1b[3J\x1b[H`), and interactive no-arg menu (`[1]` probe, `[2]` gateway, `[3]` offline GeoIP, `[4]` CLI help, `[0]`/`Enter` exit).
+- **Linux GUI double-click terminal launch (`crates/shade-cli/src/ui.rs`, `main.rs`):** Auto-spawn a desktop terminal emulator (`$TERMINAL` or standard Linux fallbacks) when launched without a TTY inside a graphical session (`DISPLAY`/`WAYLAND_DISPLAY`) using raw `OsStr` argv and `SHADE_IN_TERMINAL=1` anti-recursion guard; trim surrounding quotes on dragged `.mmdb` paths in option `[3]`.
 
 ## [0.1.0] - 2026-12-25
 
