@@ -294,9 +294,9 @@ fn print_geoip(path: Option<&PathBuf>, ip: IpAddr) {
                 );
             }
             Ok(None) => ui::print_warn("geoip:", &format!("no record for {ip}")),
-            Err(err) => ui::print_err(&format!("geoip lookup failed: {err}")),
+            Err(err) => ui::print_fail("geoip:", &format!("lookup failed ({err})")),
         },
-        Err(err) => ui::print_err(&format!("geoip open failed: {err}")),
+        Err(err) => ui::print_fail("geoip:", &format!("open failed ({err})")),
     }
 }
 
@@ -333,7 +333,7 @@ fn run_probe(proxy: Option<String>, geoip: Option<PathBuf>) -> bool {
         Ok(v4) => {
             ui::print_ok("egress_ipv4:", &v4.to_string());
             match probe.probe_ipv6() {
-                Ok(Some(v6)) => ui::print_err(&format!("ipv6_leak: DETECTED ({v6})")),
+                Ok(Some(v6)) => ui::print_fail("ipv6_leak:", &format!("DETECTED ({v6})")),
                 Ok(None) => ui::print_ok("ipv6_leak:", "none (safe)"),
                 Err(err) => ui::print_warn("ipv6_check:", &format!("error ({err})")),
             }
@@ -341,7 +341,7 @@ fn run_probe(proxy: Option<String>, geoip: Option<PathBuf>) -> bool {
             true
         }
         Err(err) => {
-            ui::print_err(&format!("probe failed: {err}"));
+            ui::print_fail("probe:", &format!("failed ({err})"));
             false
         }
     }
@@ -394,7 +394,7 @@ fn run_gateway(
     ) {
         Ok(res) => res,
         Err(err) => {
-            ui::print_err(&format!("Kill-Switch stayed Armed: {err}"));
+            ui::print_fail("kill_switch:", &format!("Armed ({err})"));
             return 1;
         }
     };
@@ -425,7 +425,7 @@ fn run_gateway(
     while ks.is_open() {
         thread::sleep(Duration::from_millis(250));
     }
-    ui::print_err(&format!("Kill-Switch tripped: {:?}", ks.state()));
+    ui::print_fail("kill_switch:", &format!("tripped ({:?})", ks.state()));
     watchdog.stop();
     gw.shutdown();
     3

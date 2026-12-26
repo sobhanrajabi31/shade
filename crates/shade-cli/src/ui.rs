@@ -367,8 +367,12 @@ pub fn print_warn(label: &str, value: &str) {
     println!("  {SLATE}{label:<14}{RESET} {AMBER}{value}{RESET}");
 }
 
+pub fn print_fail(label: &str, value: &str) {
+    println!("  {SLATE}{label:<14}{RESET} {BOLD}{CRIMSON}{value}{RESET}");
+}
+
 pub fn print_err(msg: &str) {
-    eprintln!("  {BOLD}{CRIMSON}✖ {msg}{RESET}");
+    eprintln!("  {BOLD}{CRIMSON}{msg}{RESET}");
 }
 
 pub fn prompt(label: &str) -> Option<String> {
