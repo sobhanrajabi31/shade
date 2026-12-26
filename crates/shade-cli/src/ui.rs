@@ -352,6 +352,13 @@ pub fn print_section(title: &str) {
     println!("{BOLD}{CYAN}▸ {title}{RESET}");
 }
 
+/// Clear the viewport, keep the top 3D banner pinned, and render a dedicated sub-screen header.
+pub fn enter_screen(version: &str, section_title: &str) {
+    clear_screen();
+    print_banner(version);
+    print_section(section_title);
+}
+
 pub fn print_ok(label: &str, value: &str) {
     println!("  {SLATE}{label:<14}{RESET} {EMERALD}{value}{RESET}");
 }
@@ -376,7 +383,7 @@ pub fn prompt(label: &str) -> Option<String> {
 }
 
 pub fn pause_for_enter() {
-    let _ = prompt("\nPress Enter to continue...");
+    let _ = prompt("\nPress Enter to return to main menu...");
 }
 
 #[cfg(test)]

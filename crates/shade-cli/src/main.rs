@@ -439,14 +439,11 @@ fn run_interactive() {
     let ver = version_string();
 
     // Auto-sync GeoIP on first launch (download if missing, update only if hash differs).
-    ui::clear_screen();
-    ui::print_banner(&ver);
-    ui::print_section("Offline GeoIP Auto-Sync");
-    let _ = run_geoip_sync(None, false);
+    ui::enter_screen(&ver, "Offline GeoIP Auto-Sync");
+    let sync_ok = run_geoip_sync(None, false);
+    thread::sleep(Duration::from_millis(if sync_ok { 700 } else { 1500 }));
 
-    let mut redraw = false;
-    ui::print_posture_panel(&cfg, &geoip_status_label());
-    ui::print_menu();
+    let mut redraw = true;
 
     loop {
         if redraw {
@@ -462,13 +459,13 @@ fn run_interactive() {
         match choice.to_ascii_lowercase().as_str() {
             "" | "0" | "q" | "exit" => break,
             "1" => {
-                ui::print_section("Egress IP & IPv6 Leak Probe");
+                ui::enter_screen(&ver, "Egress IP & IPv6 Leak Probe");
                 run_probe(None, None);
                 ui::pause_for_enter();
                 redraw = true;
             }
             "2" => {
-                ui::print_section("Start Fail-Closed SOCKS5 Gateway");
+                ui::enter_screen(&ver, "Start Fail-Closed SOCKS5 Gateway");
                 let port_str = ui::prompt("Local port [9055]: ").unwrap_or_default();
                 let port = if port_str.is_empty() {
                     9055
@@ -495,7 +492,7 @@ fn run_interactive() {
                 redraw = true;
             }
             "3" => {
-                ui::print_section("Sync / Update Offline GeoIP Database");
+                ui::enter_screen(&ver, "Sync / Update Offline GeoIP Database");
                 let path_in = ui::prompt("Custom .mmdb path (blank = auto-sync from GitHub Release): ")
                     .unwrap_or_default();
                 let path_clean = path_in.trim_matches(|c| c == '"' || c == '\'');
@@ -508,7 +505,7 @@ fn run_interactive() {
                 redraw = true;
             }
             "4" => {
-                ui::print_section("CLI Usage & Commands");
+                ui::enter_screen(&ver, "CLI Usage & Commands");
                 print_help();
                 ui::pause_for_enter();
                 redraw = true;
