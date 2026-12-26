@@ -1,6 +1,7 @@
 //! Multi-tone TrueColor terminal banner and console helpers for S·H·A·D·E.
 
 use shade_core::SessionConfig;
+use shade_geo::sync::{SyncProgress, SyncStage};
 
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
@@ -257,11 +258,18 @@ pub fn print_banner(version: &str) {
     print!("{}", render_banner(version));
 }
 
-pub fn print_posture_panel(cfg: &SessionConfig) {
+pub fn print_posture_panel(cfg: &SessionConfig, geoip_status: &str) {
     let ks_color = match cfg.kill_switch {
         shade_core::KillSwitchState::Armed => AMBER,
         shade_core::KillSwitchState::Open => EMERALD,
         shade_core::KillSwitchState::Tripped { .. } => CRIMSON,
+    };
+    let geo_color = if geoip_status.starts_with("ready") {
+        EMERALD
+    } else if geoip_status.starts_with("missing") {
+        AMBER
+    } else {
+        SLATE
     };
     println!();
     println!(
@@ -276,6 +284,9 @@ pub fn print_posture_panel(cfg: &SessionConfig) {
         "  {SLATE}DNS Resolver{RESET}   {EMERALD}Encrypted DoH{RESET} {DIM}{SLATE}(zero OS DNS · zero ECS){RESET}"
     );
     println!(
+        "  {SLATE}GeoIP DB{RESET}       {geo_color}{geoip_status}{RESET}"
+    );
+    println!(
         "  {SLATE}Zero-Trace{RESET}     {EMERALD}{}{RESET}",
         cfg.zero_trace
     );
@@ -285,12 +296,55 @@ pub fn print_menu() {
     let rule = "─".repeat(BOX_INNER_WIDTH + 2);
     println!();
     println!("{FRAME}{rule}{RESET}");
-    println!("  {BOLD}{CYAN}[1]{RESET} {WHITE}Probe Egress IPv4 & IPv6 Leak{RESET}");
+    println!("  {BOLD}{CYAN}[1]{RESET} {WHITE}Probe Egress IPv4, IPv6 Leak & GeoIP{RESET}");
     println!("  {BOLD}{CYAN}[2]{RESET} {WHITE}Start Fail-Closed SOCKS5 Gateway{RESET} {DIM}{SLATE}(DoH + Kill-Switch){RESET}");
-    println!("  {BOLD}{CYAN}[3]{RESET} {WHITE}Probe with Offline GeoIP (.mmdb){RESET}");
+    println!("  {BOLD}{CYAN}[3]{RESET} {WHITE}Sync / Update Offline GeoIP Database{RESET} {DIM}{SLATE}(SHA-256 verified){RESET}");
     println!("  {BOLD}{CYAN}[4]{RESET} {WHITE}Show CLI Usage & Flags{RESET}");
     println!("  {BOLD}{SLATE}[0]{RESET} {SLATE}Exit (or press Enter){RESET}");
     println!("{FRAME}{rule}{RESET}");
+}
+
+/// Format a single-line TrueColor progress bar for GeoIP sync.
+pub fn render_progress_bar(progress: &SyncProgress) -> String {
+    match progress.stage {
+        SyncStage::CheckingHash => {
+            format!("  {CYAN}Checking GeoIP SHA-256 manifest...{RESET}")
+        }
+        SyncStage::VerifyingAndExtracting => {
+            let mb = (progress.downloaded_bytes as f64) / (1024.0 * 1024.0);
+            format!(
+                "  {EMERALD}[{}]{RESET} {WHITE}100.0%{RESET}  {SLATE}{mb:.1} MB  Verifying SHA-256 & extracting...{RESET}",
+                "█".repeat(28)
+            )
+        }
+        SyncStage::Downloading => {
+            const BAR_WIDTH: usize = 28;
+            let dl_mb = (progress.downloaded_bytes as f64) / (1024.0 * 1024.0);
+            let speed_mb = progress.bytes_per_sec / (1024.0 * 1024.0);
+            if let Some(total) = progress.total_bytes.filter(|&t| t > 0) {
+                let ratio = (progress.downloaded_bytes as f64 / total as f64).clamp(0.0, 1.0);
+                let filled = (ratio * BAR_WIDTH as f64).round() as usize;
+                let empty = BAR_WIDTH.saturating_sub(filled);
+                let total_mb = (total as f64) / (1024.0 * 1024.0);
+                let pct = ratio * 100.0;
+                format!(
+                    "  {CYAN}[{}{FRAME}{}{CYAN}]{RESET} {WHITE}{pct:5.1}%{RESET}  {SLATE}{dl_mb:.1} / {total_mb:.1} MB  {speed_mb:.2} MB/s{RESET}",
+                    "█".repeat(filled),
+                    "░".repeat(empty)
+                )
+            } else {
+                format!(
+                    "  {CYAN}Downloading GeoIP...{RESET} {WHITE}{dl_mb:.1} MB{RESET}  {SLATE}{speed_mb:.2} MB/s{RESET}"
+                )
+            }
+        }
+    }
+}
+
+pub fn print_progress_bar(progress: &SyncProgress) {
+    use std::io::Write;
+    print!("\r{}\x1b[K", render_progress_bar(progress));
+    let _ = std::io::stdout().flush();
 }
 
 pub fn print_section(title: &str) {

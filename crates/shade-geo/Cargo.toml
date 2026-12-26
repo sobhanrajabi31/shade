@@ -7,3 +7,5 @@ repository.workspace = true
 
 [dependencies]
 shade-core = { path = "../shade-core" }
+ureq = { version = "2.10", default-features = false, features = ["tls", "socks-proxy"] }
+flate2 = { version = "1.0", default-features = false, features = ["rust_backend"] }

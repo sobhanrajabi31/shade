@@ -371,9 +371,44 @@ jobs:
           path: SHADE-Source.zip
           retention-days: 7
 
+  geoip:
+    name: GeoIP Database (DB-IP City Lite)
+    needs: version
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download and verify DB-IP City Lite MMDB
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p geoip-dist
+
+          CUR_MONTH="$(date -u +%Y-%m)"
+          PREV_MONTH="$(date -u -d 'last month' +%Y-%m)"
+
+          if ! curl -fsSL --retry 3 "https://download.db-ip.com/free/dbip-city-lite-${CUR_MONTH}.mmdb.gz" -o geoip-dist/shade-geoip.mmdb.gz; then
+            echo "Current month (${CUR_MONTH}) unavailable; trying previous month (${PREV_MONTH})..."
+            curl -fsSL --retry 3 "https://download.db-ip.com/free/dbip-city-lite-${PREV_MONTH}.mmdb.gz" -o geoip-dist/shade-geoip.mmdb.gz
+          fi
+
+          gunzip -c geoip-dist/shade-geoip.mmdb.gz > geoip-dist/shade-geoip.mmdb
+          grep -a -q "MaxMind.com" geoip-dist/shade-geoip.mmdb
+
+          (cd geoip-dist && sha256sum shade-geoip.mmdb shade-geoip.mmdb.gz > shade-geoip.mmdb.sha256)
+          cat geoip-dist/shade-geoip.mmdb.sha256
+          rm -f geoip-dist/shade-geoip.mmdb
+
+      - name: Upload GeoIP artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: SHADE-GeoIP
+          path: geoip-dist/
+          retention-days: 7
+          if-no-files-found: error
+
   release:
     name: Tag & GitHub Release
-    needs: [version, build, source]
+    needs: [version, build, source, geoip]
     runs-on: ubuntu-latest
     if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/feat/') || startsWith(github.ref, 'refs/heads/fix/') || startsWith(github.ref, 'refs/heads/hotfix/') || startsWith(github.ref, 'refs/heads/stage/'))) || github.event_name == 'workflow_dispatch'
 
@@ -401,6 +436,12 @@ jobs:
           name: SHADE-Source
           path: artifacts/SHADE-Source
 
+      - name: Download GeoIP artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: SHADE-GeoIP
+          path: artifacts/SHADE-GeoIP
+
       - name: Prepare release assets and notes
         shell: bash
         env:
@@ -415,6 +456,8 @@ jobs:
           cp artifacts/SHADE-Windows-x64/SHADE-Windows-x64.zip release-assets/
           cp artifacts/SHADE-Linux-x64/SHADE-Linux-x64.tar.gz release-assets/
           cp artifacts/SHADE-Source/SHADE-Source.zip release-assets/
+          cp artifacts/SHADE-GeoIP/shade-geoip.mmdb.gz release-assets/
+          cp artifacts/SHADE-GeoIP/shade-geoip.mmdb.sha256 release-assets/
 
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
 

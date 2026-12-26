@@ -1,6 +1,8 @@
 //! Offline GeoIP lookup engine for S·H·A·D·E.
 
 pub mod mmdb;
+pub mod sha256;
+pub mod sync;
 pub mod tz_locale;
 
 use std::net::IpAddr;
@@ -17,6 +19,7 @@ pub enum GeoError {
     Io(std::io::Error),
     InvalidDatabase(String),
     UnsupportedFormat(String),
+    Sync(String),
 }
 
 impl std::fmt::Display for GeoError {
@@ -25,6 +28,7 @@ impl std::fmt::Display for GeoError {
             Self::Io(err) => write!(f, "GeoIP I/O error: {err}"),
             Self::InvalidDatabase(msg) => write!(f, "invalid GeoIP database: {msg}"),
             Self::UnsupportedFormat(msg) => write!(f, "unsupported GeoIP format: {msg}"),
+            Self::Sync(msg) => write!(f, "GeoIP sync error: {msg}"),
         }
     }
 }

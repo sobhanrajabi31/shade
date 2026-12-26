@@ -594,10 +594,15 @@ fn build_single_ip_mmdb(
 }
 
 #[cfg(test)]
+pub(crate) fn build_sample_ipv4_mmdb(ip: Ipv4Addr) -> Vec<u8> {
+    build_single_ip_mmdb(4, 24, &ip.octets(), tests::sample_city_data())
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn sample_city_data() -> Vec<u8> {
+    pub(super) fn sample_city_data() -> Vec<u8> {
         let country = encode_map(vec![("iso_code", encode_str("DE"))]);
         let names = encode_map(vec![("en", encode_str("Frankfurt"))]);
         let city = encode_map(vec![("names", names)]);
