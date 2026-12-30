@@ -183,6 +183,11 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Checkout tag
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.release_tag }}
+
       - name: Download new macOS artifacts
         uses: actions/download-artifact@v7
         with:
@@ -194,6 +199,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.resolve.outputs.tag }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+          PRERELEASE: ${{ needs.resolve.outputs.prerelease }}
         run: |
           set -euo pipefail
 
@@ -225,16 +232,31 @@ jobs:
             checksum-dir/SHA256SUMS.txt \
             --clobber
 
-          gh release view "$TAG" --json body --jq '.body' > current_notes.md
-          awk -v tag="$TAG" '
-            index($0, "`" tag "` · ") == 1 {
-              print "`" tag "` · Windows x64 · Linux x64 · macOS ARM64 · macOS Intel · Source Archive"
-              next
-            }
-            index($0, "macOS builds attach automatically") > 0 { next }
-            index($0, "macOS builds deferred due to GitHub runner capacity") > 0 { next }
-            { print }
-          ' current_notes.md > updated_notes.md
+          if [ -f scripts/render_release_notes.py ]; then
+            RENDER_ARGS=(
+              --tag "$TAG"
+              --version "$VERSION"
+              --repo "$GH_REPO"
+              --changelog CHANGELOG.md
+              --macos-ready
+              --output updated_notes.md
+            )
+            if [ "$PRERELEASE" = "true" ]; then
+              RENDER_ARGS+=(--prerelease --commit "$(git rev-parse --short HEAD)")
+            fi
+            python3 scripts/render_release_notes.py "${RENDER_ARGS[@]}"
+          else
+            gh release view "$TAG" --json body --jq '.body' > current_notes.md
+            awk -v tag="$TAG" '
+              index($0, "`" tag "` · ") == 1 {
+                print "`" tag "` · Windows x64 · Linux x64 · macOS ARM64 · macOS Intel · Source Archive"
+                next
+              }
+              index($0, "macOS builds attach automatically") > 0 { next }
+              index($0, "macOS builds deferred due to GitHub runner capacity") > 0 { next }
+              { print }
+            ' current_notes.md > updated_notes.md
+          fi
           gh release edit "$TAG" --notes-file updated_notes.md
 
   cleanup:

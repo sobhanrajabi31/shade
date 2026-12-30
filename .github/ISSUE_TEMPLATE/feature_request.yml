@@ -1,0 +1,36 @@
+name: Feature Request
+description: Suggest a new capability or improvement for S·H·A·D·E.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case
+      description: What privacy, networking, or usability problem does this address?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the behavior you would like to see.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: platforms
+    attributes:
+      label: Target Platforms
+      options:
+        - label: Windows
+        - label: Linux
+        - label: macOS
+        - label: All platforms
+
+  - type: textarea
+    id: security
+    attributes:
+      label: Security / Anti-Leak Considerations
+      description: Any potential IP, DNS, WebRTC, IPv6, or fingerprint trade-offs to consider.

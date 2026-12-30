@@ -32,7 +32,7 @@ impl Default for KillSwitchState {
     }
 }
 
-/// Offline GeoIP metadata resolved for the active egress IP.
+/// GeoIP metadata resolved for the active egress IP (RAM-only).
 #[derive(Debug, Clone, PartialEq)]
 pub struct GeoProfile {
     pub country_code: String,
@@ -42,6 +42,9 @@ pub struct GeoProfile {
     pub accept_language: String,
     pub latitude: f64,
     pub longitude: f64,
+    pub asn: Option<u32>,
+    pub organization: Option<String>,
+    pub provider: String,
 }
 
 /// Runtime configuration for a single ephemeral S·H·A·D·E session.

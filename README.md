@@ -1,65 +1,81 @@
+<div align="center">
+
 # S·H·A·D·E `v0.1.0`
 
-**Stealth Hardened Anti-Detect Engine.**
+**Stealth Hardened Anti-Detect Engine**
 
-Minimal, zero-trace, IP-matched privacy browser built with a Rust control core and a stripped Gecko engine.
+Zero-trace, fail-closed, IP-matched privacy browser built with Rust and stripped Gecko.
 
-`Rust` · `Gecko / Firefox ESR` · `Zero-Trace` · `Fail-Closed` · `MPL-2.0`
+**English** · [فارسی](README.fa.md)
+
+![Rust](https://img.shields.io/badge/Rust-2021-orange?style=flat-square)
+![Gecko](https://img.shields.io/badge/Engine-Gecko%20%2F%20Firefox%20ESR-2563EB?style=flat-square)
+![Zero-Trace](https://img.shields.io/badge/Mode-Zero--Trace-10B981?style=flat-square)
+![License](https://img.shields.io/badge/License-MPL--2.0-475569?style=flat-square)
+
+</div>
 
 ## Overview
 
-Standard browsers expose stable hardware, locale, timezone, and WebRTC fingerprints that track users across sessions even behind a VPN. S·H·A·D·E keeps every outbound packet behind a fail-closed Rust gateway proxy, aligns browser identity to the active egress IP via offline GeoIP, and runs every session in a disposable profile that leaves zero trace on exit.
+Browsers leak hardware, locale, timezone, DNS, and WebRTC signals that link sessions even behind a VPN. S·H·A·D·E forces all traffic through a fail-closed Rust gateway proxy, aligns identity to the active egress IP using offline GeoIP, and isolates each session in a disposable profile that leaves no disk trace on exit.
 
-## Architecture
+## Key Features
 
-Two decoupled layers — full spec in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md):
+- **Fail-closed local SOCKS5 gateway:** Blocks traffic while `Armed` or `Tripped`, rejects `BIND`/`UDP ASSOCIATE` (`0x07`), and severs live TCP sockets immediately on VPN drop or IP drift.
+- **Encrypted tunnel DNS (zero OS DNS, zero ECS):** Built-in RFC 8484 DoH resolver using IP-literal endpoints (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`) with `ARCOUNT = 0` and RAM-only TTL cache (`30–300s`).
+- **Anti-leak destination policy:** Blocks loopback, RFC1918, CGNAT, link-local, multicast, IPv6 dual-stack, and DNS-rebinding addresses (`REP=0x02`).
+- **Online RAM-only GeoIP & ASN lookup:** Queries `api.ip.sb` (with `ipwho.is` fallback) in memory for country, city, timezone, locale, and ASN/organization — zero `.mmdb` files written to disk.
+- **Interactive tactical console:** 3D TrueColor banner, dedicated full-screen views, automatic terminal launch on Linux desktop double-click, and aligned status output.
 
-- **Layer 1 (`shade-core` / Rust):** local gateway proxy (`127.0.0.1:<rand_port>`) with fail-closed Kill-Switch, `SystemVpnTunnel` watchdog (plus explicit `UpstreamProxy`), offline MMDB GeoIP, consistent persona synthesis, ephemeral profile shredder, and token-protected HUD WebSocket.
-- **Layer 2 (Hardened Gecko Engine):** C++-level fingerprint alignment (Phase 2: Camoufox backend; Phase 6: custom stripped Firefox ESR), HTTP/3 disabled, WebRTC locked, minimal Ghost UI.
+## Architecture & Roadmap
 
-## Roadmap
+- System design and subsystem specs: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- Phase 0–6 delivery plan and checklists: [docs/ROADMAP.md](docs/ROADMAP.md)
 
-Full checklist in [docs/ROADMAP.md](docs/ROADMAP.md):
+## Installation & Quick Start
 
-- **Phase 0:** Repository infrastructure, cross-platform GitHub Actions CI/release, `std`-only Rust workspace (`v0.1.0`)
-- **Phase 1:** `shade-net` gateway proxy, `SystemVpnTunnel` Kill-Switch, `shade-geo` offline MMDB
-- **Phase 2:** `shade-identity` (`CAMOU_CONFIG_*`), `shade-ephemeral` RAM/temp profile + `Burn`, Camoufox MVP
-- **Phase 3:** `tools/stealth-harness/` + Python `tools/shade-qa-mcp/` automated audit and screenshot QA
-- **Phase 4:** Minimal Ghost UI (`userChrome.css`, live HUD pill, Kill-Switch interstitial)
-- **Phase 5:** Worker/ServiceWorker parity, font allowlist, WebGL/Audio consistency hardening
-- **Phase 6:** Monthly custom Firefox ESR build (`mozconfig` + C++ patch queue + `SHADE_CONFIG`)
+Download the latest archive for your platform from [Releases](https://github.com/sobhanrajabi31/shade/releases). No installer is required.
 
-## Platform Support
-
-| Platform | Artifact | Notes |
+| Platform | Artifact | Launch |
 | --- | --- | --- |
-| Windows x64 | `SHADE-Windows-x64.zip` | `shade.exe`, `README.md`, `LICENSE` |
-| Linux x64 | `SHADE-Linux-x64.tar.gz` | `shade` binary, `README.md`, `LICENSE` |
-| macOS ARM64 | `SHADE-macOS-ARM64.zip` | `SHADE.app` (ad-hoc signed, not notarized) |
-| macOS Intel | `SHADE-macOS-Intel.zip` | `SHADE.app` (ad-hoc signed, not notarized) |
-| Source | `SHADE-Source.zip` | Generated via `git archive` |
+| Windows x64 | `SHADE-Windows-x64.zip` | Extract and double-click `shade.exe` |
+| Linux x64 | `SHADE-Linux-x64.tar.gz` | Extract, `chmod +x shade`, double-click or run `./shade` |
+| macOS ARM64 | `SHADE-macOS-ARM64.zip` | Extract `SHADE.app` (ad-hoc signed, not notarized) |
+| macOS Intel | `SHADE-macOS-Intel.zip` | Extract `SHADE.app` (ad-hoc signed, not notarized) |
+
+CLI commands:
+
+```bash
+shade status
+shade probe [--proxy <url>]
+shade lookup <ip> [--proxy <url>]
+shade gateway [--port <u16>] [--proxy <url>] [--interval <secs>] [--doh-url <https://...>] [--system-dns] [--allow-ipv6-leak]
+```
 
 ## Releases & Versioning
 
-S·H·A·D·E uses [Semantic Versioning](https://semver.org/). `Cargo.toml` (`[workspace.package].version`) is the single source of truth.
+`Cargo.toml` (`[workspace.package].version`) is the single source of truth ([Semantic Versioning](https://semver.org/)).
 
-On every push to `main`/`master` or `feat/**`, `fix/**`, `hotfix/**`, `stage/**` (or manual dispatch), `.github/workflows/build.yml`:
-
-1. Verifies `version` from `Cargo.toml`.
-2. Builds, tests, and packages Windows x64, Linux x64, and Source archive.
-3. Publishes `v<version>` on `main`/`master` (deleting any matching `v<version>-*` pre-releases first) or `v<version>-test` pre-releases on topic branches, with `SHA256SUMS.txt` and extracted notes from [CHANGELOG.md](CHANGELOG.md).
-4. Builds and attaches macOS ARM64 and Intel bundles automatically (or manually via `.github/workflows/build-macos-attach.yml`).
-5. Syncs the latest official release tag into this README heading; `.github/workflows/sync-release-notes.yml` keeps release descriptions synced with `CHANGELOG.md`.
+- `main` / `master` pushes publish official `v<version>` releases (deleting matching `v<version>-*` pre-releases first).
+- `feat/**`, `fix/**`, `hotfix/**`, and `stage/**` pushes publish `v<version>-test` pre-releases.
+- `scripts/render_release_notes.py` renders `## 🚀 Highlights`, the platform Download table, `Rollback-Lock` metadata, and annotated git tags from [CHANGELOG.md](CHANGELOG.md).
+- `.github/workflows/build.yml` publishes Windows x64, Linux x64, macOS ARM64/Intel, Source archive, and `SHA256SUMS.txt`.
 
 ## Build from Source
 
-All official builds run on GitHub Actions. Local build (optional):
+Official builds run on GitHub Actions. Optional local build:
 
 ```bash
 cargo check --workspace
 cargo test --workspace
 cargo build --release --workspace
 ```
+
+## Limitations
+
+- Current releases (`v0.1.x`) ship the Rust network core and interactive console only; the Gecko/Camoufox browser window launches in Phase 2 (`v0.2.0`).
+- macOS bundles are ad-hoc signed and not notarized.
+- A client browser cannot change the ASN/datacenter reputation of an upstream VPN server IP.
 
 ## License
 
