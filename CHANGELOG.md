@@ -6,11 +6,13 @@ All notable changes to S·H·A·D·E follow [Semantic Versioning](https://semver
 
 ### Highlights
 
+- **Automatic Tunnel & System Proxy Detection:** Detects whether your VPN uses TUN mode or OS System Proxy automatically on Windows, Linux, and macOS without manual proxy setup.
 - **Smart IPv6 Leak Detection:** Compares IPv6 and IPv4 locations so dual-stack VPN tunnels are recognized as safe instead of triggering false leak alerts.
 - **Reliable Gateway Startup on Dual-Stack VPNs:** Allows the local privacy gateway to open when IPv6 shares your VPN region while still blocking IPv6 traffic inside the gateway.
 
 ### Technical Changes
 
+- **Automatic OS System Proxy detection (`crates/shade-net/src/sysproxy.rs`, `lib.rs`, `crates/shade-cli/src/{ui,main}.rs`):** Detect active System Proxy via Win32 Registry (`HKCU\...\Internet Settings`), proxy env vars, Linux `gsettings`, or macOS `scutil --proxy` (preferring `socks5://` remote DNS over `http://`); add `resolve_network_mode()`, loopback self-port guard (`is_same_loopback_port`), live posture panel display, and `--direct-tunnel` override.
 - **Region-aware IPv6 classification (`crates/shade-net/Cargo.toml`, `src/{probe,watchdog,lib}.rs`, `crates/shade-cli/src/main.rs`):** Add `Ipv6Status` (`None` / `Tunneled` / `Leaked`) and `classify_ipv6()` comparing IPv4 and IPv6 country codes via `OnlineGeoClient` (fail-closed `Leaked` on mismatch or lookup failure); allow `VpnWatchdog` to open on `Tunneled` dual-stack VPNs while `DestinationPolicy::strict()` continues blocking IPv6 inside the gateway; update `probe` and `gateway` output to `ipv6_status:`.
 
 ## [0.1.0] - 2026-12-30

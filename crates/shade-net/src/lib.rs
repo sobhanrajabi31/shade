@@ -6,6 +6,7 @@ pub mod killswitch;
 pub mod policy;
 pub mod probe;
 pub mod socks5;
+pub mod sysproxy;
 pub mod upstream;
 pub mod watchdog;
 
@@ -15,6 +16,10 @@ pub use killswitch::{ConnectionGuard, KillSwitch};
 pub use policy::DestinationPolicy;
 pub use probe::{EgressProbe, EgressSnapshot, HttpsEgressProbe, Ipv6Status};
 pub use socks5::{GatewayAuth, GatewayConfig, GatewayHandle, GatewayServer};
+pub use sysproxy::{
+    detect_system_proxy, is_same_loopback_port, resolve_network_mode, NetworkSource,
+    ResolvedNetwork,
+};
 pub use upstream::{connect_target, SocksTarget};
 pub use watchdog::{VpnWatchdog, WatchdogConfig, WatchdogHandle};
 
