@@ -47,9 +47,6 @@ jobs:
             if echo "$ASSETS" | grep -q '^SHADE-macOS-ARM64\.zip$'; then
               RENDER_ARGS+=(--macos-ready)
             fi
-            if echo "$ASSETS" | grep -q '^SHADE-Engine-Windows-x64\.zip$'; then
-              RENDER_ARGS+=(--engines-ready)
-            fi
             python3 scripts/render_release_notes.py "${RENDER_ARGS[@]}"
 
             echo "Updating release notes for $TAG..."

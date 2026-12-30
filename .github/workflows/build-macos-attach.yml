@@ -241,9 +241,6 @@ jobs:
               --macos-ready
               --output updated_notes.md
             )
-            if [ -f checksum-dir/SHADE-Engine-Windows-x64.zip ]; then
-              RENDER_ARGS+=(--engines-ready)
-            fi
             if [ "$PRERELEASE" = "true" ]; then
               RENDER_ARGS+=(--prerelease --commit "$(git rev-parse --short HEAD)")
             fi
