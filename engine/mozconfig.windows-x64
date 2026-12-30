@@ -1,3 +1,5 @@
 . "$topsrcdir/mozconfig.common"
 ac_add_options --target=x86_64-pc-windows-msvc
-ac_add_options --with-ccache=sccache
+if command -v sccache >/dev/null 2>&1; then
+  ac_add_options --with-ccache=sccache
+fi
