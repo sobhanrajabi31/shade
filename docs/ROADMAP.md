@@ -27,3 +27,9 @@ Public repository (`MPL-2.0`). 100% cloud builds on GitHub Actions. Primary egre
 - [x] Win32 UTF-8/VT100 TrueColor init, 3D banner, dedicated sub-screens (`ui::enter_screen`), clear/redraw on `Enter`
 - [x] Linux GUI double-click terminal auto-launch (`SHADE_IN_TERMINAL=1`) and neutral aligned labels (`ui::print_fail`)
 - [x] Two-Audience `concise-release-docs` skill, `scripts/render_release_notes.py`, `README.fa.md`, issue templates, `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`
+
+### Phase 2 (Ghost Browser MVP — `v0.2.0-test`)
+- [x] `shade-identity` (`Persona`, city-radius jitter, Gecko-native `CAMOU_CONFIG_*` chunking)
+- [x] `shade-ephemeral` (hardened `user.js`, `/dev/shm` / temp root, zero-overwrite `burn()`, stale cleanup)
+- [x] `shade-engine` (Camoufox / Firefox discovery, `TZ` + `CAMOU_CONFIG_*` launcher, `terminate()` on Kill-Switch)
+- [x] `shade launch` CLI command and interactive menu `[1] Launch Ghost Browser`

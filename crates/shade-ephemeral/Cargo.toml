@@ -1,0 +1,10 @@
+[package]
+name = "shade-ephemeral"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+shade-core = { path = "../shade-core" }
+shade-identity = { path = "../shade-identity" }

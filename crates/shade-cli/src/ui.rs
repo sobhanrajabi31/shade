@@ -1,6 +1,7 @@
 //! Multi-tone TrueColor terminal banner and console helpers for S·H·A·D·E.
 
 use shade_core::SessionConfig;
+use shade_engine::DetectedEngine;
 use shade_net::{NetworkSource, ResolvedNetwork};
 
 const RESET: &str = "\x1b[0m";
@@ -258,7 +259,11 @@ pub fn print_banner(version: &str) {
     print!("{}", render_banner(version));
 }
 
-pub fn print_posture_panel(cfg: &SessionConfig, net: &ResolvedNetwork) {
+pub fn print_posture_panel(
+    cfg: &SessionConfig,
+    net: &ResolvedNetwork,
+    engine: Option<&DetectedEngine>,
+) {
     let ks_color = match cfg.kill_switch {
         shade_core::KillSwitchState::Armed => AMBER,
         shade_core::KillSwitchState::Open => EMERALD,
@@ -268,10 +273,17 @@ pub fn print_posture_panel(cfg: &SessionConfig, net: &ResolvedNetwork) {
         NetworkSource::AutoSystemProxy | NetworkSource::ManualProxy => CYAN,
         NetworkSource::AutoVpnTunnel => WHITE,
     };
+    let (engine_color, engine_label) = match engine {
+        Some(e) => (EMERALD, format!("{} (detected)", e.kind.label())),
+        None => (AMBER, "not found (set SHADE_ENGINE_PATH or --engine)".to_string()),
+    };
     println!();
     println!(
         "  {SLATE}Network Mode{RESET}   {net_color}{}{RESET}",
         net.display_label()
+    );
+    println!(
+        "  {SLATE}Browser Engine{RESET} {engine_color}{engine_label}{RESET}"
     );
     println!(
         "  {SLATE}Kill-Switch{RESET}    {BOLD}{ks_color}{:?}{RESET} {DIM}{SLATE}(fail-closed){RESET}",
@@ -293,10 +305,11 @@ pub fn print_menu() {
     let rule = "─".repeat(BOX_INNER_WIDTH + 2);
     println!();
     println!("{FRAME}{rule}{RESET}");
-    println!("  {BOLD}{CYAN}[1]{RESET} {WHITE}Probe Egress IPv4, IPv6 Leak & GeoIP / ASN{RESET}");
-    println!("  {BOLD}{CYAN}[2]{RESET} {WHITE}Start Fail-Closed SOCKS5 Gateway{RESET} {DIM}{SLATE}(DoH + Kill-Switch){RESET}");
-    println!("  {BOLD}{CYAN}[3]{RESET} {WHITE}Lookup Custom IP (GeoIP / ASN){RESET}");
-    println!("  {BOLD}{CYAN}[4]{RESET} {WHITE}Show CLI Usage & Flags{RESET}");
+    println!("  {BOLD}{CYAN}[1]{RESET} {WHITE}Launch Ghost Browser{RESET} {DIM}{SLATE}(Camoufox / Firefox · Zero-Trace){RESET}");
+    println!("  {BOLD}{CYAN}[2]{RESET} {WHITE}Probe Egress IPv4, IPv6 Leak & GeoIP / ASN{RESET}");
+    println!("  {BOLD}{CYAN}[3]{RESET} {WHITE}Start Fail-Closed SOCKS5 Gateway{RESET} {DIM}{SLATE}(DoH + Kill-Switch){RESET}");
+    println!("  {BOLD}{CYAN}[4]{RESET} {WHITE}Lookup Custom IP (GeoIP / ASN){RESET}");
+    println!("  {BOLD}{CYAN}[5]{RESET} {WHITE}Show CLI Usage & Engine Paths{RESET}");
     println!("  {BOLD}{SLATE}[0]{RESET} {SLATE}Exit (or press Enter){RESET}");
     println!("{FRAME}{rule}{RESET}");
 }

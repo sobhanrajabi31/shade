@@ -54,6 +54,18 @@ No packet leaves the engine until `shade-core` verifies egress IP, resolves offl
 - **Zero-OS-DNS, Zero-ECS DoH (`crates/shade-net/src/dns.rs`):** RFC 8484 resolver with IP-literal defaults (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`), `ARCOUNT = 0`, RAM-only TTL cache (`30–300s`), and `validate_resolved_ipv4` anti-DNS-rebinding gate (`REP=0x02`).
 - **Anti-leak policy (`policy.rs`):** blocks loopback, RFC1918, CGNAT, link-local, multicast, IPv6 dual-stack (by default), and internal hostnames.
 
+### `shade-identity` (Persona Synthesizer)
+- Deterministic, Gecko-native persona synthesis (`OsFamily`, `WebRtcMode`, `ScreenGeometry`, ±0.008° city-radius jitter, no Chromium-only `deviceMemory`).
+- Serializes chunked `CAMOU_CONFIG_*` env vars (`1800` chars Windows / `16000` Unix) for Camoufox.
+
+### `shade-ephemeral` (Zero-Trace Profile Manager)
+- Generates hardened `user.js` locking all egress to the local SOCKS5 gateway (`127.0.0.1:<port>`, `socks_remote_dns = true`), disabling HTTP/3, IPv6, TRR, WebRTC (or proxy-only), OS geo, telemetry, and disk cache.
+- Uses `/dev/shm` on Linux when writable (else temp dir), zero-overwrites sensitive files on `burn()` / `Drop`, and cleans stale `shade-session-*` dirs on startup.
+
+### `shade-engine` (Engine Discovery & Supervisor)
+- Discovers Camoufox (preferred) or system Firefox (`--engine` -> `SHADE_ENGINE_PATH` -> `<exe_dir>/engine/` -> Camoufox cache -> system Firefox).
+- Spawns isolated `-no-remote -profile <dir>` process with `TZ`, `MOZ_CRASHREPORTER_DISABLE=1`, `SHADE_SESSION_ID`, and `CAMOU_CONFIG_*`; terminates immediately if `KillSwitch` trips.
+
 ### `shade-geo` (RAM-Only Online GeoIP & ASN)
 - Queries `https://api.ip.sb/geoip/<ip>` with `https://ipwho.is/<ip>` fallback over HTTPS (`redirects(0)`, `16 KiB` cap, strict host allowlist, `std`-only JSON parser in `json.rs`).
 - Maps egress IP to `country_code`, `city`, `timezone`, `locale`, `accept_language`, `latitude`/`longitude`, `asn`, and `organization` purely in RAM (zero `.mmdb` disk trace).
