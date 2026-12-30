@@ -461,30 +461,20 @@ jobs:
 
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
 
-          NOTES=""
-          if [ -f CHANGELOG.md ]; then
-            NOTES=$(awk -v ver="$VERSION" '
-              index($0, "## [" ver "]") == 1 { flag=1; next }
-              flag && /^## \[/ { exit }
-              flag { print }
-            ' CHANGELOG.md | sed '/./,$!d')
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          RENDER_ARGS=(
+            --tag "$TAG"
+            --version "$VERSION"
+            --repo "$GITHUB_REPOSITORY"
+            --changelog CHANGELOG.md
+            --with-geoip
+            --output release_notes.md
+            --tag-annotation tag_annotation.txt
+          )
+          if [ "$PRERELEASE" = "true" ]; then
+            RENDER_ARGS+=(--prerelease --branch "$BRANCH" --commit "$SHORT_SHA")
           fi
-
-          if [ -z "$NOTES" ]; then
-            NOTES=$(git log -n 10 --pretty=format:"- %s (%h)")
-          fi
-
-          {
-            if [ "$PRERELEASE" = "true" ]; then
-              echo "> **Test Pre-Release** · Branch: \`${BRANCH}\` · Commit: \`$(git rev-parse --short HEAD)\`"
-              echo ""
-            fi
-            echo "\`${TAG}\` · Windows x64 · Linux x64 · Source Archive"
-            echo ""
-            echo "> *(macOS builds attach automatically once macOS runners complete, or via \"Build & Attach macOS to Release\")*"
-            echo ""
-            echo "$NOTES"
-          } > release_notes.md
+          python3 scripts/render_release_notes.py "${RENDER_ARGS[@]}"
 
       - name: Delete matching pre-release before official release
         if: needs.version.outputs.prerelease == 'false'
@@ -527,10 +517,13 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+          git tag -a -f "$TAG" "$GITHUB_SHA" -F tag_annotation.txt
+          git push origin "refs/tags/$TAG" --force
+
           if gh release view "$TAG" >/dev/null 2>&1; then
             if [ "$PRERELEASE" = "true" ]; then
-              echo "Pre-release $TAG exists; deleting release and tag before recreating..."
-              gh release delete "$TAG" --cleanup-tag --yes
+              echo "Pre-release $TAG exists; deleting release before recreating..."
+              gh release delete "$TAG" --yes
               sleep 2
               gh release create "$TAG" release-assets/* \
                 --target "$GITHUB_SHA" \
@@ -538,9 +531,7 @@ jobs:
                 --notes-file release_notes.md \
                 --prerelease
             else
-              echo "Release $TAG exists; updating tag, notes, and assets..."
-              git tag -a -f "$TAG" "$GITHUB_SHA" -m "$TITLE"
-              git push origin "refs/tags/$TAG" --force
+              echo "Release $TAG exists; updating notes and assets..."
               EXISTING_ASSETS=$(gh release view "$TAG" --json assets --jq '.assets[].name')
               if [ -n "$EXISTING_ASSETS" ]; then
                 while IFS= read -r name; do
@@ -553,7 +544,7 @@ jobs:
               gh release edit "$TAG" --title "$TITLE" --notes-file release_notes.md
             fi
           else
-            echo "Creating new tag & release $TAG..."
+            echo "Creating new release $TAG..."
             FLAGS=""
             if [ "$PRERELEASE" = "true" ]; then
               FLAGS="--prerelease"
@@ -584,12 +575,16 @@ jobs:
           fi
 
           git pull --rebase origin "${GITHUB_REF_NAME}" || true
-          LC_ALL=C.UTF-8 sed -i "0,/^# S·H·A·D·E/s|^# S·H·A·D·E.*|# S·H·A·D·E \`${LATEST_TAG}\`|" README.md
+          for DOC in README.md README.fa.md; do
+            if [ -f "$DOC" ]; then
+              LC_ALL=C.UTF-8 sed -i "0,/^# S·H·A·D·E/s|^# S·H·A·D·E.*|# S·H·A·D·E \`${LATEST_TAG}\`|" "$DOC"
+            fi
+          done
 
-          if ! git diff --quiet README.md; then
+          if ! git diff --quiet README.md README.fa.md; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add README.md
+            git add README.md README.fa.md
             git commit -m "docs(readme): sync latest release version ${LATEST_TAG} [skip ci]"
             git push origin "HEAD:${GITHUB_REF_NAME}"
           fi
@@ -601,6 +596,9 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
       - name: Download macOS ARM64 artifact
         uses: actions/download-artifact@v7
         with:
@@ -619,6 +617,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.version.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.version }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+          BRANCH: ${{ github.ref_name }}
         run: |
           set -euo pipefail
 
@@ -650,16 +651,21 @@ jobs:
             checksum-dir/SHA256SUMS.txt \
             --clobber
 
-          gh release view "$TAG" --json body --jq '.body' > current_notes.md
-          awk -v tag="$TAG" '
-            index($0, "`" tag "` · ") == 1 {
-              print "`" tag "` · Windows x64 · Linux x64 · macOS ARM64 · macOS Intel · Source Archive"
-              next
-            }
-            index($0, "macOS builds attach automatically") > 0 { next }
-            index($0, "macOS builds deferred due to GitHub runner capacity") > 0 { next }
-            { print }
-          ' current_notes.md > updated_notes.md
+          RENDER_ARGS=(
+            --tag "$TAG"
+            --version "$VERSION"
+            --repo "$GH_REPO"
+            --changelog CHANGELOG.md
+            --macos-ready
+            --output updated_notes.md
+          )
+          if [ -f checksum-dir/shade-geoip.mmdb.gz ]; then
+            RENDER_ARGS+=(--with-geoip)
+          fi
+          if [ "$PRERELEASE" = "true" ]; then
+            RENDER_ARGS+=(--prerelease --branch "$BRANCH" --commit "$(git rev-parse --short HEAD)")
+          fi
+          python3 scripts/render_release_notes.py "${RENDER_ARGS[@]}"
           gh release edit "$TAG" --notes-file updated_notes.md
 
   cleanup:

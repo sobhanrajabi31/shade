@@ -4,7 +4,7 @@
 
 ## Core Invariant
 
-No packet leaves the browser engine until `shade-core` verifies egress IP, resolves offline GeoIP, synthesizes a consistent persona, and opens the local gateway proxy. On tunnel drop or IP drift, the Kill-Switch trips fail-closed and drops active sockets.
+No packet leaves the engine until `shade-core` verifies egress IP, resolves offline GeoIP, synthesizes a consistent persona, and opens the local gateway proxy. On tunnel drop or IP drift, the Kill-Switch trips fail-closed and severs active sockets.
 
 ## System Diagram
 
@@ -19,14 +19,14 @@ No packet leaves the browser engine until `shade-core` verifies egress IP, resol
 |                                                                         |
 |  +-------------------+   +------------------+   +--------------------+  |
 |  | shade-net         |-->| shade-geo        |-->| shade-identity     |  |
-|  | VPN/TUN Watchdog  |   | Offline MMDB     |   | Persona Generator  |  |
+|  | VPN/TUN Watchdog  |   | MMDB + Auto-Sync |   | Persona Generator  |  |
 |  +---------+---------+   +------------------+   +---------+----------+  |
 |            | Egress / Kill                                | JSON Config |
 |            v                                              |             |
 |  +-------------------------------+  +---------------------v----------+  |
 |  | Local Gateway Proxy           |  | shade-ephemeral                |  |
 |  | 127.0.0.1:<rand_port>         |  | RAM/Temp Profile + Shredder    |  |
-|  | Fail-Closed + Remote DNS      |  | Locked policies.json / prefs   |  |
+|  | Fail-Closed + DoH (zero ECS)  |  | Locked policies.json / prefs   |  |
 |  +---------------+---------------+  +---------------------+----------+  |
 |                  |                                        |             |
 |                  | Mandatory Proxy  +------------------+  | Launch/Env  |
@@ -36,69 +36,62 @@ No packet leaves the browser engine until `shade-core` verifies egress IP, resol
                    |                            |           |
                    v                            v           v
 +-------------------------------------------------------------------------+
-|        LAYER 2: HARDENED GECKO ENGINE                                   |
+|        LAYER 2: STRIPPED GECKO ENGINE                                   |
 |        Phase 2: Camoufox backend  |  Phase 6: Custom Firefox ESR        |
 |                                                                         |
 |  - C++-level fingerprint spoofing (no JS prototype overrides)           |
-|  - Ghost UI skin (userChrome + minimal HUD pill, zero bloat)            |
+|  - Ghost UI skin (userChrome + minimal HUD pill)                        |
 |  - HTTP/3 disabled, WebRTC proxy-only/blocked, private mode enforced    |
 +-------------------------------------------------------------------------+
 ```
 
 ## Subsystems
 
-### `shade-net` (Local Gateway Proxy & Kill-Switch)
-- Binds `127.0.0.1:<random_port>` (SOCKS5/HTTP); avoids OS firewall edits and admin/root elevation.
-- **Fail-Closed:** drops all traffic while `KillSwitchState` is `Armed` or `Tripped`.
-- **Two egress modes:**
-  - `SystemVpnTunnel` (default): watches OS route/interface changes and egress IP drift against the initial baseline IP.
-  - `UpstreamProxy(url)`: chains local gateway to an explicit `socks5://` or `http://` proxy.
-- **Single-Tunnel Parity (No Second Browser VPN Needed):**
-  - Built-in RFC 8484 DoH resolver (`crates/shade-net/src/dns.rs`) using IP-literal endpoints (`https://1.1.1.1/dns-query`, `8.8.8.8`, `9.9.9.9`) with `ARCOUNT = 0` (zero EDNS Client Subnet / ECS) and RAM-only TTL cache (`30–300s`). Even DNS bootstrapping never touches the OS resolver.
-  - Engine-side leak locks (Phase 2+): HTTP/3 (QUIC) disabled, `socks_remote_dns = true`, WebRTC disabled or proxy-only, OS Location / Wi-Fi BSSID disabled (`geo.provider.ms-windows-location = false`), prefetch/telemetry/captive-portal disabled.
-  - Planned ASN/Hosting reputation awareness in `shade-geo` to flag datacenter/VPN ASNs that strict services reject regardless of client hardening.
+### `shade-net` (Local Gateway Proxy, DoH & Kill-Switch)
+- Binds `127.0.0.1:<port>` (SOCKS5 `CONNECT` only; `BIND`/`UDP ASSOCIATE` rejected with `0x07`, optional RFC 1929 auth).
+- **Fail-Closed:** drops traffic while `KillSwitchState` is `Armed` or `Tripped`; `trip()` severs live TCP pairs atomically.
+- **Two egress modes:** `SystemVpnTunnel` (default) and `UpstreamProxy(url)` (`socks5://`, `socks5h://`, `http://`).
+- **Zero-OS-DNS, Zero-ECS DoH (`crates/shade-net/src/dns.rs`):** RFC 8484 resolver with IP-literal defaults (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`), `ARCOUNT = 0`, RAM-only TTL cache (`30–300s`), and `validate_resolved_ipv4` anti-DNS-rebinding gate (`REP=0x02`).
+- **Anti-leak policy (`policy.rs`):** blocks loopback, RFC1918, CGNAT, link-local, multicast, IPv6 dual-stack (by default), and internal hostnames.
 
-### `shade-geo` (Offline GeoIP)
-- Reads local MMDB (`DB-IP City Lite` bundled/updated in CI without API keys; drop-in MaxMind GeoLite2 support).
-- Maps egress IP to `country_code`, `city`, `timezone` (IANA), `latitude`/`longitude`, and `locale` / `Accept-Language`.
+### `shade-geo` (Offline GeoIP & Auto-Sync)
+- Zero-C-dependency MMDB v2 binary reader (`mmdb.rs`: `24`/`28`/`32`-bit records, `MAX_DECODE_DEPTH = 32`) + `tz_locale.rs` (60+ countries, multi-zone fallback timezones).
+- **Option B Distribution (`sha256.rs`, `sync.rs`):** CI publishes `shade-geoip.mmdb.gz` + `shade-geoip.mmdb.sha256` separately so platform archives stay slim. Client checks local FIPS 180-4 SHA-256, downloads only from allowlisted GitHub HTTPS hosts (`github.com`, `*.githubusercontent.com`), verifies both `.gz` and extracted `.mmdb` hashes, validates MMDB v2 parsing, and atomically replaces `<exe_dir>/shade-geoip.mmdb`.
 
-### `shade-identity` (Consistent Persona Engine)
-- Keeps `Intl` / `Date` timezone, `navigator.languages`, `Accept-Language`, and jittered Geolocation aligned with the egress IP.
-- Selects realistic Gecko-native hardware traits (`hardwareConcurrency`, screen geometry, OS font allowlist); omits non-Gecko APIs.
-- **Engine Contract:** emits `CAMOU_CONFIG_*` JSON in Phase 2 (Camoufox) and switches to `SHADE_CONFIG` in Phase 6 (custom Firefox ESR) with minimal Rust changes.
+### `shade-cli` (Interactive Console & CLI)
+- Win32 UTF-8 + VT100 TrueColor init (`SetConsoleOutputCP(65001)`, `ENABLE_VIRTUAL_TERMINAL_PROCESSING`), 3D banner, dedicated sub-screens (`ui::enter_screen`), live progress bar, aligned `SLATE` labels (`ui::print_fail`), and Linux GUI double-click terminal auto-launch (`SHADE_IN_TERMINAL=1`).
 
-### `shade-ephemeral` (Zero-Trace Session Manager)
-- Creates a disposable profile per launch (`/dev/shm` on Linux; isolated temp directory on Windows/macOS with disk cache, history, and persistent cookies disabled).
-- **Burn / New Identity:** kills engine process tree, shreds/removes profile dir, rotates proxy port, re-checks IP/GeoIP, generates a new persona, relaunches.
-
-### `shade-ui` (Ghost UI)
-- Native Gecko chrome skin (`userChrome.css`, `policies.json`, minimal start page and Kill-Switch interstitial).
-- Top HUD pill powered by a token-authenticated localhost WebSocket from `shade-core`: status, country/city, timezone, masked IP, Burn action.
-
-### `shade-qa-mcp` & `stealth-harness`
-- Local Python MCP (`tools/shade-qa-mcp/`) downloads CI builds from GitHub Actions, runs the browser against `tools/stealth-harness/` (zero internet, zero CAPTCHA), captures screenshots, simulates tunnel drops, and verifies zero disk residue.
+### Planned Subsystems (Phase 2–6)
+- `shade-identity`: `Intl`/`Date` timezone, `navigator.languages`, `Accept-Language`, and jittered Geolocation aligned to egress IP (`CAMOU_CONFIG_*` -> `SHADE_CONFIG`).
+- `shade-ephemeral`: disposable profile (`/dev/shm` on Linux; isolated temp dir on Windows/macOS) + `Burn` shredder.
+- `shade-ui`: Gecko `userChrome.css`, `policies.json`, token-authenticated localhost WS HUD pill.
+- `shade-qa-mcp` & `stealth-harness`: local Python MCP + offline leak/fingerprint test suite.
 
 ## Repository Layout
 
 ```text
 shade/
+├── .agents/skills/               # concise-release-docs, frontend-design
 ├── .github/workflows/
-│   ├── build.yml                 # Cross-platform Rust CI + release pipeline
+│   ├── build.yml                 # Cross-platform build, GeoIP asset, release pipeline
 │   ├── build-macos-attach.yml    # Manual macOS build & attach fallback
 │   └── sync-release-notes.yml    # CHANGELOG.md -> Release Notes & README sync
 ├── crates/
-│   ├── shade-core/               # Core types, orchestration, contracts
-│   └── shade-cli/                # CLI entry point (`shade` binary)
+│   ├── shade-core/               # Core types and version formatting
+│   ├── shade-geo/                # MMDB v2 reader, tz_locale, SHA-256, auto-sync
+│   ├── shade-net/                # SOCKS5 gateway, DoH, policy, probe, Kill-Switch
+│   └── shade-cli/                # Interactive console & CLI (`shade` binary)
 ├── docs/
 │   ├── ARCHITECTURE.md
 │   └── ROADMAP.md
+├── scripts/
+│   └── render_release_notes.py   # Two-Audience Release notes & tag generator
 ├── CHANGELOG.md
-└── README.md
+├── README.md
+└── README.fa.md
 ```
-
-Planned additions in later phases: `crates/shade-net/`, `crates/shade-geo/`, `crates/shade-identity/`, `crates/shade-ephemeral/`, `ui/`, `engine/`, `tools/stealth-harness/`, `tools/shade-qa-mcp/`.
 
 ## CI/CD Split
 
-- **Fast Rust pipeline (every push, <5 min):** `build.yml` builds Windows x64, Linux x64, macOS ARM64, macOS Intel, and Source archive on GitHub Actions.
+- **Fast Rust pipeline (every push, <5 min):** `build.yml` builds Windows x64, Linux x64, macOS ARM64/Intel, Source archive, and `shade-geoip.mmdb.gz` + `.sha256`.
 - **Engine pipeline (Phase 6, monthly):** dedicated Firefox ESR + stripped `mozconfig` + `sccache` workflow so routine Rust commits never recompile C++.
