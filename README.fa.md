@@ -1,6 +1,6 @@
 <div align="center">
 
-# S·H·A·D·E `v0.1.0`
+# S·H·A·D·E `v0.1.1`
 
 **Stealth Hardened Anti-Detect Engine**
 
