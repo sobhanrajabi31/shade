@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 const SESSION_PREFIX: &str = "shade-session-";
 const SENSITIVE_FILES: &[&str] = &[
     "user.js",
+    "shade.config.json",
     "prefs.js",
     "cookies.sqlite",
     "places.sqlite",
@@ -90,6 +91,7 @@ impl EphemeralProfile {
         fs::create_dir_all(&dir)?;
         let user_js = prefs::render_user_js(gateway_port, persona);
         fs::write(dir.join("user.js"), user_js)?;
+        fs::write(dir.join("shade.config.json"), persona.to_shade_config_json())?;
         Ok(Self {
             path: dir,
             burned: false,
@@ -98,6 +100,10 @@ impl EphemeralProfile {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub fn shade_config_path(&self) -> PathBuf {
+        self.path.join("shade.config.json")
     }
 
     /// Zero-overwrite sensitive files and delete the entire ephemeral profile directory.
@@ -172,6 +178,7 @@ mod tests {
         let mut prof = EphemeralProfile::create(19082, &p).unwrap();
         let path = prof.path().to_path_buf();
         assert!(path.join("user.js").is_file());
+        assert!(prof.shade_config_path().is_file());
         prof.burn().unwrap();
         assert!(!path.exists());
     }

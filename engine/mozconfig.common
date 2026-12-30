@@ -1,0 +1,25 @@
+# S·H·A·D·E Engine — Common Stripped Firefox ESR mozconfig
+ac_add_options --enable-application=browser
+ac_add_options --with-app-name=shade-engine
+ac_add_options --with-app-basename=SHADE-Engine
+ac_add_options --enable-release
+ac_add_options --enable-optimize
+ac_add_options --disable-debug
+ac_add_options --disable-debug-symbols
+ac_add_options --disable-tests
+ac_add_options --disable-crashreporter
+ac_add_options --disable-updater
+ac_add_options --disable-default-browser-agent
+ac_add_options --disable-parental-controls
+ac_add_options --disable-webspeech
+ac_add_options --disable-webspeechtestbackend
+ac_add_options --disable-necko-wifi
+ac_add_options --disable-geckodriver
+ac_add_options --disable-eme
+ac_add_options --without-wasm-sandboxed-libraries
+
+export MOZ_TELEMETRY_REPORTING=
+export MOZ_DATA_REPORTING=
+export MOZ_SERVICES_HEALTHREPORT=
+
+mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/obj-shade

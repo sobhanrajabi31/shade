@@ -183,6 +183,44 @@ fn json_escape(input: &str) -> String {
 }
 
 impl Persona {
+    /// Serialize the native S·H·A·D·E Engine JSON configuration (`shade.config.json`).
+    pub fn to_shade_config_json(&self) -> String {
+        let webrtc_str = match self.webrtc {
+            WebRtcMode::Off => "off",
+            WebRtcMode::ProxyOnly => "proxy_only",
+        };
+        format!(
+            concat!(
+                "{{",
+                "\"schema_version\":1,",
+                "\"session_id\":{sid},",
+                "\"os\":{os},",
+                "\"timezone\":{tz},",
+                "\"locale\":{locale},",
+                "\"accept_language\":{accept_lang},",
+                "\"geolocation\":{{\"latitude\":{lat:.6},\"longitude\":{lon:.6},\"accuracy_meters\":{acc}}},",
+                "\"screen\":{{\"width\":{sw},\"height\":{sh},\"avail_width\":{aw},\"avail_height\":{ah}}},",
+                "\"hardware_concurrency\":{cores},",
+                "\"webrtc\":{webrtc}",
+                "}}"
+            ),
+            sid = json_escape(&self.session_id),
+            os = json_escape(self.os.as_camoufox_str()),
+            tz = json_escape(&self.timezone),
+            locale = json_escape(&self.locale),
+            accept_lang = json_escape(&self.accept_language),
+            lat = self.latitude,
+            lon = self.longitude,
+            acc = self.accuracy_meters,
+            sw = self.screen.width,
+            sh = self.screen.height,
+            aw = self.screen.avail_width,
+            ah = self.screen.avail_height,
+            cores = self.hardware_concurrency,
+            webrtc = json_escape(webrtc_str),
+        )
+    }
+
     /// Serialize Gecko-native Camoufox configuration JSON (no `deviceMemory`).
     pub fn to_camoufox_json(&self) -> String {
         let locale_lang = self.locale.split('-').next().unwrap_or("en");
@@ -275,6 +313,16 @@ mod tests {
         assert!((a.latitude - geo.latitude).abs() <= 0.008001);
         assert!((a.longitude - geo.longitude).abs() <= 0.008001);
         assert!(a.screen.avail_height < a.screen.height);
+    }
+
+    #[test]
+    fn shade_config_json_has_schema_and_no_device_memory() {
+        let p = synthesize_persona(&sample_geo(), OsFamily::Linux, WebRtcMode::ProxyOnly, 99);
+        let json = p.to_shade_config_json();
+        assert!(json.contains("\"schema_version\":1"));
+        assert!(json.contains("\"timezone\":\"Europe/Berlin\""));
+        assert!(json.contains("\"webrtc\":\"proxy_only\""));
+        assert!(!json.contains("deviceMemory"));
     }
 
     #[test]

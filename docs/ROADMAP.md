@@ -14,7 +14,7 @@ Public repository (`MPL-2.0`). 100% cloud builds on GitHub Actions. Primary egre
 | 3 | `shade-qa-mcp` & Audit Harness | Local `tools/stealth-harness/` + Python `tools/shade-qa-mcp/` (`fetch_ci_build`, `launch_and_screenshot`, `run_stealth_audit`, `simulate_vpn_drop`, `verify_zero_trace`) | Automated audit captures screenshots, runs leak/FP checks, and verifies zero disk residue. |
 | 4 | Minimal Ghost UI | `ui/` (`userChrome.css`, `policies.json`), stripped chrome, `S·H·A·D·E` start page, live HUD pill (token WS), Kill-Switch interstitial, `Burn` shortcut | UI verified across screenshots via `shade-qa-mcp`. |
 | 5 | Deep Hardening | Worker/ServiceWorker parity, `ClientRects`, WebGL/Audio session consistency, font allowlist, TLS/HTTP2 checks | 100% pass rate on `stealth-harness` matrix with no main-thread vs worker mismatch. |
-| 6 | Custom Firefox ESR Engine | Stripped `mozconfig`, C++ patch queue, monthly `engine-build.yml` with `sccache`, `SHADE_CONFIG` contract | Custom engine builds on GitHub Actions and replaces Camoufox behind the same Rust interface. |
+| 6 | Custom Firefox ESR Engine | Stripped `mozconfig`, `policies.json` + AutoConfig, monthly `engine-build.yml` with `sccache`, `SHADE_CONFIG_PATH` contract, C++ patch queue | Custom engine builds on GitHub Actions (~55–75 MB) replacing 1.67 GB Camoufox. |
 
 ## Completed Checklists
 

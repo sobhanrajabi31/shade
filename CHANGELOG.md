@@ -10,6 +10,7 @@ All notable changes to S·H·A·D·E follow [Semantic Versioning](https://semver
 - **Zero-Trace Profile Burn:** Stores session state in RAM (`/dev/shm` on Linux when available) or temp space, wipes sensitive files on exit, and cleans up leftover sessions on startup.
 - **Live Kill-Switch Termination:** Closes the browser immediately and burns the profile if your VPN drops or changes IP while browsing.
 - **Anti-Leak Browser Defaults:** Locks browser traffic to the local SOCKS5 gateway while disabling WebRTC (or proxy-only), HTTP/3, IPv6, OS location, telemetry, and disk cache.
+- **Custom Stripped Firefox ESR Pipeline (`engine/`):** Adds a dedicated GitHub Actions workflow to build a lightweight `S·H·A·D·E Engine` (`153.9.0esr`, ~55–75 MB target) without telemetry, updater, crashreporter, or bundled font bloat.
 
 ### Technical Changes
 
@@ -17,7 +18,8 @@ All notable changes to S·H·A·D·E follow [Semantic Versioning](https://semver
 - **Ephemeral profile manager (`crates/shade-ephemeral/`):** Add `prefs::render_user_js` (SOCKS5 remote DNS, `allow_hijacking_localhost = true`, HTTP/3 off, IPv6 off, TRR mode 5, WebRTC off/proxy-only, OS geo/BSSID off, hardware FP APIs off, zero-trace storage, locale prefs, `toolkit.legacyUserProfileCustomizations.stylesheets = true`), `ephemeral_root()` (`/dev/shm` on Linux), `cleanup_stale_sessions()`, and `EphemeralProfile::{create, burn}` with zero-overwrite and `Drop` cleanup.
 - **Engine launcher (`crates/shade-engine/`):** Add `discover_engine` (`--engine` -> `SHADE_ENGINE_PATH` -> `<exe_dir>/engine/` -> Camoufox cache -> system Firefox) and `RunningEngine::{spawn, try_exited, terminate}` injecting `TZ`, `MOZ_CRASHREPORTER_DISABLE=1`, `SHADE_SESSION_ID`, and `CAMOU_CONFIG_*` chunks with reap-on-`Drop`.
 - **CLI integration (`crates/shade-cli/`):** Add `cleanup_stale_sessions()` on startup, `shade launch [--url] [--proxy] [--direct-tunnel] [--engine] [--webrtc off|proxy] [--allow-ipv6-leak]`, live `Browser Engine` posture indicator, and interactive menu `[1] Launch Ghost Browser`.
-- **Engine discovery & URL normalization (`crates/shade-engine/src/lib.rs`):** Add adjacent/nested/parent/`PATH` engine discovery and bare-domain URL normalization (`google.com` -> `https://google.com`).
+- **Engine discovery & URL normalization (`crates/shade-engine/src/lib.rs`):** Add `EngineKind::ShadeEngine` (highest priority) alongside `Camoufox`/`Firefox`, adjacent/nested/parent/`PATH` engine discovery, `SHADE_CONFIG_PATH` injection, and bare-domain URL normalization (`google.com` -> `https://google.com`).
+- **Custom Firefox ESR build tree (`engine/`, `.github/workflows/engine-build.yml`, `crates/shade-identity/`, `crates/shade-ephemeral/`):** Add `Persona::to_shade_config_json()` written & zero-wiped as `shade.config.json`, `engine/version.json` (`153.9.0esr`), stripped `mozconfig.*`, locked `policies.json` + AutoConfig (`shade.cfg`), `apply_patches.py`, `strip_package.py`, and manual/monthly `engine-build.yml` with `sccache` and SHA-256 verification.
 
 ## [0.1.1] - 2026-12-30
 

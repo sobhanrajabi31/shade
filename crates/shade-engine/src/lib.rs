@@ -8,7 +8,9 @@ use std::process::{Child, Command, Stdio};
 /// Detected Gecko-compatible browser engine backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineKind {
-    /// Patched Camoufox anti-detect Firefox build (preferred).
+    /// Custom stripped S·H·A·D·E Firefox ESR build (preferred).
+    ShadeEngine,
+    /// Patched Camoufox anti-detect Firefox build (optional fallback).
     Camoufox,
     /// Standard system Firefox binary (fallback with hardened `user.js`).
     Firefox,
@@ -17,6 +19,7 @@ pub enum EngineKind {
 impl EngineKind {
     pub fn label(self) -> &'static str {
         match self {
+            Self::ShadeEngine => "S·H·A·D·E Engine",
             Self::Camoufox => "Camoufox",
             Self::Firefox => "Firefox",
         }
@@ -32,7 +35,9 @@ pub struct DetectedEngine {
 
 fn classify_kind(path: &Path) -> EngineKind {
     let lower = path.to_string_lossy().to_ascii_lowercase();
-    if lower.contains("camoufox") {
+    if lower.contains("shade-engine") || lower.contains("shade_engine") {
+        EngineKind::ShadeEngine
+    } else if lower.contains("camoufox") || lower.contains("camoucat") {
         EngineKind::Camoufox
     } else {
         EngineKind::Firefox
@@ -60,6 +65,9 @@ pub fn normalize_start_url(raw: Option<&str>) -> String {
 
 fn scan_dir_for_engine(base: &Path, out: &mut Vec<(EngineKind, PathBuf)>) {
     const DIRECT_RELS: &[&str] = &[
+        "shade-engine.exe",
+        "shade-engine",
+        "SHADE-Engine.app/Contents/MacOS/shade-engine",
         "camoufox.exe",
         "camoufox",
         "camoufox/camoufox.exe",
@@ -67,11 +75,14 @@ fn scan_dir_for_engine(base: &Path, out: &mut Vec<(EngineKind, PathBuf)>) {
         "Camoufox.app/Contents/MacOS/camoufox",
     ];
     for rel in DIRECT_RELS {
-        out.push((EngineKind::Camoufox, base.join(rel)));
+        out.push((classify_kind(Path::new(rel)), base.join(rel)));
     }
 
     let engine_dir = base.join("engine");
     const ENGINE_RELS: &[&str] = &[
+        "shade-engine.exe",
+        "shade-engine",
+        "SHADE-Engine.app/Contents/MacOS/shade-engine",
         "camoufox.exe",
         "camoufox",
         "camoufox/camoufox.exe",
@@ -84,7 +95,7 @@ fn scan_dir_for_engine(base: &Path, out: &mut Vec<(EngineKind, PathBuf)>) {
         out.push((classify_kind(Path::new(rel)), engine_dir.join(rel)));
     }
 
-    // Also scan immediate subdirectories (e.g., user chose "Extract to SHADE-Engine-Windows-x64\").
+    // Also scan immediate subdirectories (e.g., extracted archive folder).
     if let Ok(entries) = std::fs::read_dir(base) {
         for entry in entries.flatten() {
             let sub = entry.path();
@@ -92,6 +103,12 @@ fn scan_dir_for_engine(base: &Path, out: &mut Vec<(EngineKind, PathBuf)>) {
                 continue;
             }
             for rel in [
+                "engine/shade-engine.exe",
+                "engine/shade-engine",
+                "engine/SHADE-Engine.app/Contents/MacOS/shade-engine",
+                "shade-engine.exe",
+                "shade-engine",
+                "SHADE-Engine.app/Contents/MacOS/shade-engine",
                 "engine/camoufox.exe",
                 "engine/camoufox",
                 "engine/camoufox/camoufox.exe",
@@ -101,7 +118,7 @@ fn scan_dir_for_engine(base: &Path, out: &mut Vec<(EngineKind, PathBuf)>) {
                 "camoufox",
                 "Camoufox.app/Contents/MacOS/camoufox",
             ] {
-                out.push((EngineKind::Camoufox, sub.join(rel)));
+                out.push((classify_kind(Path::new(rel)), sub.join(rel)));
             }
         }
     }
@@ -114,13 +131,16 @@ fn candidate_paths() -> Vec<(EngineKind, PathBuf)> {
             scan_dir_for_engine(dir, &mut list);
             if let Some(parent) = dir.parent() {
                 for rel in [
+                    "engine/shade-engine.exe",
+                    "engine/shade-engine",
+                    "engine/SHADE-Engine.app/Contents/MacOS/shade-engine",
                     "engine/camoufox.exe",
                     "engine/camoufox",
                     "engine/Camoufox.app/Contents/MacOS/camoufox",
                     "camoufox/camoufox.exe",
                     "camoufox/camoufox",
                 ] {
-                    list.push((EngineKind::Camoufox, parent.join(rel)));
+                    list.push((classify_kind(Path::new(rel)), parent.join(rel)));
                 }
             }
         }
@@ -153,9 +173,13 @@ fn candidate_paths() -> Vec<(EngineKind, PathBuf)> {
         ));
     }
 
-    // Search PATH: prefer Camoufox first, then Firefox.
+    // Search PATH: prefer S·H·A·D·E Engine, then Camoufox, then Firefox.
     if let Some(path_var) = std::env::var_os("PATH") {
         let path_dirs: Vec<PathBuf> = std::env::split_paths(&path_var).collect();
+        for dir in &path_dirs {
+            list.push((EngineKind::ShadeEngine, dir.join("shade-engine.exe")));
+            list.push((EngineKind::ShadeEngine, dir.join("shade-engine")));
+        }
         for dir in &path_dirs {
             list.push((EngineKind::Camoufox, dir.join("camoufox.exe")));
             list.push((EngineKind::Camoufox, dir.join("camoufox")));
@@ -252,6 +276,7 @@ impl RunningEngine {
             .env("MOZ_CRASHREPORTER_DISABLE", "1")
             .env("MOZ_NO_REMOTE", "1")
             .env("SHADE_SESSION_ID", &spec.persona.session_id)
+            .env("SHADE_CONFIG_PATH", spec.profile.shade_config_path())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -307,9 +332,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn classify_kind_distinguishes_camoufox_and_firefox() {
-        assert_eq!(classify_kind(Path::new("/opt/camoufox/camoufox")), EngineKind::Camoufox);
-        assert_eq!(classify_kind(Path::new("/usr/bin/firefox-esr")), EngineKind::Firefox);
+    fn classify_kind_distinguishes_engines() {
+        assert_eq!(
+            classify_kind(Path::new("/opt/engine/shade-engine")),
+            EngineKind::ShadeEngine
+        );
+        assert_eq!(
+            classify_kind(Path::new("/opt/camoufox/camoufox")),
+            EngineKind::Camoufox
+        );
+        assert_eq!(
+            classify_kind(Path::new("/opt/camoucat/camoucat")),
+            EngineKind::Camoufox
+        );
+        assert_eq!(
+            classify_kind(Path::new("/usr/bin/firefox-esr")),
+            EngineKind::Firefox
+        );
+    }
+
+    #[test]
+    fn scan_dir_prioritizes_shade_engine_before_fallback() {
+        let mut found = Vec::new();
+        scan_dir_for_engine(Path::new("/fake/root"), &mut found);
+        let first_shade = found.iter().position(|(k, _)| *k == EngineKind::ShadeEngine).unwrap();
+        let first_camou = found.iter().position(|(k, _)| *k == EngineKind::Camoufox).unwrap();
+        let first_ff = found.iter().position(|(k, _)| *k == EngineKind::Firefox).unwrap();
+        assert!(first_shade < first_camou);
+        assert!(first_camou < first_ff);
     }
 
     #[test]

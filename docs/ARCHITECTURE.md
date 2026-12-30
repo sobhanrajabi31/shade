@@ -63,8 +63,8 @@ No packet leaves the engine until `shade-core` verifies egress IP, resolves offl
 - Uses `/dev/shm` on Linux when writable (else temp dir), zero-overwrites sensitive files on `burn()` / `Drop`, and cleans stale `shade-session-*` dirs on startup.
 
 ### `shade-engine` (Engine Discovery & Supervisor)
-- Discovers Camoufox (preferred) or system Firefox (`--engine` -> `SHADE_ENGINE_PATH` -> `<exe_dir>/engine/` -> Camoufox cache -> system Firefox).
-- Spawns isolated `-no-remote -profile <dir>` process with `TZ`, `MOZ_CRASHREPORTER_DISABLE=1`, `SHADE_SESSION_ID`, and `CAMOU_CONFIG_*`; terminates immediately if `KillSwitch` trips.
+- Discovers `S·H·A·D·E Engine` (preferred), Camoufox (optional fallback), or system Firefox (`--engine` -> `SHADE_ENGINE_PATH` -> `<exe_dir>/engine/` -> `<exe_dir>/../engine/` -> `PATH` -> system Firefox).
+- Spawns isolated `-no-remote -profile <dir>` process with `TZ`, `MOZ_CRASHREPORTER_DISABLE=1`, `SHADE_SESSION_ID`, `SHADE_CONFIG_PATH` (`shade.config.json`), and optional `CAMOU_CONFIG_*`; terminates immediately if `KillSwitch` trips.
 
 ### `shade-geo` (RAM-Only Online GeoIP & ASN)
 - Queries `https://api.ip.sb/geoip/<ip>` with `https://ipwho.is/<ip>` fallback over HTTPS (`redirects(0)`, `16 KiB` cap, strict host allowlist, `std`-only JSON parser in `json.rs`).

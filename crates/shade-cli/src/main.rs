@@ -323,7 +323,7 @@ fn print_help() {
     println!("  -V, --version   Print version");
     println!("  -h, --help      Print help");
     println!();
-    println!("Engine lookup order: --engine -> SHADE_ENGINE_PATH -> <exe_dir>/engine/ -> <exe_dir>/../engine/ -> Camoufox cache -> PATH -> system Firefox");
+    println!("Engine lookup order: --engine -> SHADE_ENGINE_PATH -> <exe_dir>/engine/ (S·H·A·D·E Engine) -> <exe_dir>/../engine/ -> PATH -> system Firefox");
 }
 
 fn run_launch(
@@ -337,7 +337,7 @@ fn run_launch(
     let Some(engine) = discover_engine(engine_path.as_deref()) else {
         ui::print_fail(
             "engine:",
-            "not found (extract Camoufox into ./engine/ next to shade, set SHADE_ENGINE_PATH, or pass --engine <path>)",
+            "not found (extract S·H·A·D·E Engine or Firefox into ./engine/, set SHADE_ENGINE_PATH, or pass --engine <path>)",
         );
         return 1;
     };
