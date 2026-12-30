@@ -7,4 +7,5 @@ repository.workspace = true
 
 [dependencies]
 shade-core = { path = "../shade-core" }
+shade-geo = { path = "../shade-geo" }
 ureq = { version = "2.10", default-features = false, features = ["tls", "socks-proxy"] }

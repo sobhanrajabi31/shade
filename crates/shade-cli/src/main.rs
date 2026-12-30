@@ -9,7 +9,7 @@ use shade_core::{format_version, NetworkMode, SessionConfig};
 use shade_geo::OnlineGeoClient;
 use shade_net::{
     DestinationPolicy, DnsResolver, DohResolver, EgressProbe, GatewayConfig, GatewayServer,
-    HttpsEgressProbe, KillSwitch, SystemResolver, VpnWatchdog, WatchdogConfig,
+    HttpsEgressProbe, Ipv6Status, KillSwitch, SystemResolver, VpnWatchdog, WatchdogConfig,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -219,6 +219,21 @@ fn print_help() {
     println!("  -h, --help      Print help");
 }
 
+fn print_ipv6_status(status: &Ipv6Status) {
+    match status {
+        Ipv6Status::None => ui::print_ok("ipv6_status:", "none (IPv4-only · safe)"),
+        Ipv6Status::Tunneled {
+            ip, country_code, ..
+        } => ui::print_ok(
+            "ipv6_status:",
+            &format!("tunneled ({country_code} · {ip} · blocked in gateway)"),
+        ),
+        Ipv6Status::Leaked { ip, reason } => {
+            ui::print_fail("ipv6_status:", &format!("LEAK DETECTED ({ip} · {reason})"))
+        }
+    }
+}
+
 fn run_probe(proxy: Option<String>) -> bool {
     let mode = network_mode_from(proxy);
     let probe = match HttpsEgressProbe::new(&mode, Duration::from_secs(5)) {
@@ -231,9 +246,8 @@ fn run_probe(proxy: Option<String>) -> bool {
     match probe.probe_ipv4() {
         Ok(v4) => {
             ui::print_ok("egress_ipv4:", &v4.to_string());
-            match probe.probe_ipv6() {
-                Ok(Some(v6)) => ui::print_fail("ipv6_leak:", &format!("DETECTED ({v6})")),
-                Ok(None) => ui::print_ok("ipv6_leak:", "none (safe)"),
+            match probe.probe_ipv6(v4) {
+                Ok(status) => print_ipv6_status(&status),
                 Err(err) => ui::print_warn("ipv6_check:", &format!("error ({err})")),
             }
             print_online_geoip(&mode, IpAddr::V4(v4));
@@ -317,6 +331,7 @@ fn run_gateway(
     ui::print_ok("listening:", &format!("socks5h://{}", gw.local_addr()));
     ui::print_ok("dns_mode:", dns_label);
     ui::print_ok("egress_ipv4:", &baseline.ipv4.to_string());
+    print_ipv6_status(&baseline.ipv6_status);
     print_online_geoip(&mode, IpAddr::V4(baseline.ipv4));
     ui::print_ok("kill_switch:", &format!("{:?}", ks.state()));
 

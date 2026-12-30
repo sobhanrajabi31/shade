@@ -2,6 +2,17 @@
 
 All notable changes to S·H·A·D·E follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.1] - 2026-12-30
+
+### Highlights
+
+- **Smart IPv6 Leak Detection:** Compares IPv6 and IPv4 locations so dual-stack VPN tunnels are recognized as safe instead of triggering false leak alerts.
+- **Reliable Gateway Startup on Dual-Stack VPNs:** Allows the local privacy gateway to open when IPv6 shares your VPN region while still blocking IPv6 traffic inside the gateway.
+
+### Technical Changes
+
+- **Region-aware IPv6 classification (`crates/shade-net/Cargo.toml`, `src/{probe,watchdog,lib}.rs`, `crates/shade-cli/src/main.rs`):** Add `Ipv6Status` (`None` / `Tunneled` / `Leaked`) and `classify_ipv6()` comparing IPv4 and IPv6 country codes via `OnlineGeoClient` (fail-closed `Leaked` on mismatch or lookup failure); allow `VpnWatchdog` to open on `Tunneled` dual-stack VPNs while `DestinationPolicy::strict()` continues blocking IPv6 inside the gateway; update `probe` and `gateway` output to `ipv6_status:`.
+
 ## [0.1.0] - 2026-12-30
 
 ### Highlights
