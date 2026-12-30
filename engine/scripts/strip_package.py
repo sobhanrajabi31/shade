@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 BLOAT_PATTERNS = (
     "pingsender*",
@@ -74,9 +75,9 @@ def package_engine(
         removed = remove_bloat(engine_dir)
         config_root = engine_dir
         if platform == "macos-arm64":
-            app_res = engine_dir / "SHADE-Engine.app" / "Contents" / "Resources"
-            if app_res.is_dir():
-                config_root = app_res
+            app_matches = sorted(engine_dir.glob("*.app/Contents/Resources"))
+            if app_matches:
+                config_root = app_matches[0]
         inject_configs(config_root, engine_config_dir)
 
         if platform == "linux-x64":
@@ -84,6 +85,14 @@ def package_engine(
                 ["tar", "-czf", str(out_file.resolve()), "-C", str(stage), "engine"],
                 check=True,
             )
+        elif platform == "windows-x64":
+            with zipfile.ZipFile(
+                out_file, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+            ) as zf:
+                for item in sorted(engine_dir.rglob("*")):
+                    if item.is_file():
+                        arcname = item.relative_to(stage).as_posix()
+                        zf.write(item, arcname)
         else:
             subprocess.run(
                 ["zip", "-q", "-r", "-y", str(out_file.resolve()), "engine"],
