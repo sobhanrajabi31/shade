@@ -1,6 +1,7 @@
 //! Multi-tone TrueColor terminal banner and console helpers for S·H·A·D·E.
 
 use shade_core::SessionConfig;
+use shade_net::{NetworkSource, ResolvedNetwork};
 
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
@@ -257,16 +258,20 @@ pub fn print_banner(version: &str) {
     print!("{}", render_banner(version));
 }
 
-pub fn print_posture_panel(cfg: &SessionConfig) {
+pub fn print_posture_panel(cfg: &SessionConfig, net: &ResolvedNetwork) {
     let ks_color = match cfg.kill_switch {
         shade_core::KillSwitchState::Armed => AMBER,
         shade_core::KillSwitchState::Open => EMERALD,
         shade_core::KillSwitchState::Tripped { .. } => CRIMSON,
     };
+    let net_color = match net.source {
+        NetworkSource::AutoSystemProxy | NetworkSource::ManualProxy => CYAN,
+        NetworkSource::AutoVpnTunnel => WHITE,
+    };
     println!();
     println!(
-        "  {SLATE}Network Mode{RESET}   {WHITE}{:?}{RESET}",
-        cfg.network_mode
+        "  {SLATE}Network Mode{RESET}   {net_color}{}{RESET}",
+        net.display_label()
     );
     println!(
         "  {SLATE}Kill-Switch{RESET}    {BOLD}{ks_color}{:?}{RESET} {DIM}{SLATE}(fail-closed){RESET}",

@@ -6,6 +6,7 @@ pub mod killswitch;
 pub mod policy;
 pub mod probe;
 pub mod socks5;
+pub mod sysproxy;
 pub mod upstream;
 pub mod watchdog;
 
@@ -13,8 +14,12 @@ pub use dns::{DnsResolver, DohResolver, SystemResolver};
 pub use error::NetError;
 pub use killswitch::{ConnectionGuard, KillSwitch};
 pub use policy::DestinationPolicy;
-pub use probe::{EgressProbe, EgressSnapshot, HttpsEgressProbe};
+pub use probe::{EgressProbe, EgressSnapshot, HttpsEgressProbe, Ipv6Status};
 pub use socks5::{GatewayAuth, GatewayConfig, GatewayHandle, GatewayServer};
+pub use sysproxy::{
+    detect_system_proxy, is_same_loopback_port, resolve_network_mode, NetworkSource,
+    ResolvedNetwork,
+};
 pub use upstream::{connect_target, SocksTarget};
 pub use watchdog::{VpnWatchdog, WatchdogConfig, WatchdogHandle};
 
@@ -239,7 +244,7 @@ mod tests {
 
     struct MockProbe {
         results: Mutex<VecDeque<Result<Ipv4Addr, NetError>>>,
-        v6: Option<Ipv6Addr>,
+        v6: Ipv6Status,
     }
 
     impl EgressProbe for MockProbe {
@@ -251,8 +256,8 @@ mod tests {
                 .unwrap_or_else(|| Err(NetError::Probe("exhausted".to_string())))
         }
 
-        fn probe_ipv6(&self) -> Result<Option<Ipv6Addr>, NetError> {
-            Ok(self.v6)
+        fn probe_ipv6(&self, _ipv4: Ipv4Addr) -> Result<Ipv6Status, NetError> {
+            Ok(self.v6.clone())
         }
     }
 
@@ -263,7 +268,7 @@ mod tests {
                 Ok(Ipv4Addr::new(185, 10, 20, 30)),
                 Ok(Ipv4Addr::new(203, 0, 113, 99)),
             ])),
-            v6: None,
+            v6: Ipv6Status::None,
         });
         let ks = KillSwitch::new_armed();
         let (baseline, handle) = VpnWatchdog::start(
@@ -329,10 +334,31 @@ mod tests {
     }
 
     #[test]
+    fn watchdog_opens_on_tunneled_dual_stack_ipv6() {
+        let probe = Arc::new(MockProbe {
+            results: Mutex::new(VecDeque::from([Ok(Ipv4Addr::new(185, 10, 20, 30))])),
+            v6: Ipv6Status::Tunneled {
+                ip: Ipv6Addr::new(0x2a00, 0x8c40, 0xf03f, 0xa2bd, 0, 0, 0x3a3f, 0xa2bd),
+                country_code: "DE".to_string(),
+                asn: Some(13335),
+            },
+        });
+        let ks = KillSwitch::new_armed();
+        let (baseline, handle) =
+            VpnWatchdog::start(probe, ks.clone(), WatchdogConfig::default()).unwrap();
+        assert!(matches!(baseline.ipv6_status, Ipv6Status::Tunneled { .. }));
+        assert!(ks.is_open());
+        handle.stop();
+    }
+
+    #[test]
     fn watchdog_refuses_to_open_on_ipv6_leak() {
         let probe = Arc::new(MockProbe {
             results: Mutex::new(VecDeque::from([Ok(Ipv4Addr::new(185, 10, 20, 30))])),
-            v6: Some(Ipv6Addr::new(0x2606, 0x4700, 0, 0, 0, 0, 0, 0x1111)),
+            v6: Ipv6Status::Leaked {
+                ip: Ipv6Addr::new(0x2606, 0x4700, 0, 0, 0, 0, 0, 0x1111),
+                reason: "country mismatch (IPv4=DE vs IPv6=US)".to_string(),
+            },
         });
         let ks = KillSwitch::new_armed();
         let res = VpnWatchdog::start(probe, ks.clone(), WatchdogConfig::default());

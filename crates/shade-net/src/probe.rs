@@ -1,9 +1,10 @@
-//! Egress IPv4/IPv6 leak probing over HTTPS.
+//! Egress IPv4/IPv6 leak probing over HTTPS with region-aware IPv6 classification.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 
-use shade_core::NetworkMode;
+use shade_core::{GeoProfile, NetworkMode};
+use shade_geo::OnlineGeoClient;
 
 use crate::error::NetError;
 use crate::policy::DestinationPolicy;
@@ -11,22 +12,57 @@ use crate::policy::DestinationPolicy;
 const IPV4_ENDPOINTS: &[&str] = &["https://api4.ipify.org", "https://ipv4.icanhazip.com"];
 const IPV6_ENDPOINTS: &[&str] = &["https://api6.ipify.org"];
 
+/// Result of comparing observed IPv6 egress against the IPv4 tunnel region.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ipv6Status {
+    /// No IPv6 egress reachable (IPv4-only).
+    None,
+    /// IPv6 shares the IPv4 tunnel country (dual-stack VPN, still blocked in gateway).
+    Tunneled {
+        ip: Ipv6Addr,
+        country_code: String,
+        asn: Option<u32>,
+    },
+    /// IPv6 diverges from the IPv4 tunnel region or could not be verified (fail-closed).
+    Leaked { ip: Ipv6Addr, reason: String },
+}
+
 /// Snapshot of observed egress addresses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EgressSnapshot {
     pub ipv4: Ipv4Addr,
-    pub ipv6_leak: Option<Ipv6Addr>,
+    pub ipv6_status: Ipv6Status,
+}
+
+/// Compare IPv4 and IPv6 GeoIP profiles to distinguish dual-stack VPN from a real leak.
+pub fn classify_ipv6(v4_geo: &GeoProfile, v6: Ipv6Addr, v6_geo: &GeoProfile) -> Ipv6Status {
+    if v4_geo.country_code.eq_ignore_ascii_case(&v6_geo.country_code) {
+        Ipv6Status::Tunneled {
+            ip: v6,
+            country_code: v6_geo.country_code.clone(),
+            asn: v6_geo.asn,
+        }
+    } else {
+        Ipv6Status::Leaked {
+            ip: v6,
+            reason: format!(
+                "country mismatch (IPv4={} vs IPv6={})",
+                v4_geo.country_code, v6_geo.country_code
+            ),
+        }
+    }
 }
 
 /// Abstract probe trait allowing deterministic offline tests for the watchdog.
 pub trait EgressProbe: Send + Sync {
     fn probe_ipv4(&self) -> Result<Ipv4Addr, NetError>;
-    fn probe_ipv6(&self) -> Result<Option<Ipv6Addr>, NetError>;
+    fn probe_ipv6(&self, ipv4: Ipv4Addr) -> Result<Ipv6Status, NetError>;
 }
 
-/// Production HTTPS egress probe with strict timeouts and zero redirects.
+/// Production HTTPS egress probe with strict timeouts, zero redirects, and region checks.
 pub struct HttpsEgressProbe {
     agent: ureq::Agent,
+    geo: OnlineGeoClient,
 }
 
 impl HttpsEgressProbe {
@@ -43,8 +79,12 @@ impl HttpsEgressProbe {
             builder = builder.proxy(proxy);
         }
 
+        let geo = OnlineGeoClient::new(mode, timeout)
+            .map_err(|err| NetError::Probe(format!("failed to init GeoIP client: {err}")))?;
+
         Ok(Self {
             agent: builder.build(),
+            geo,
         })
     }
 
@@ -82,12 +122,74 @@ impl EgressProbe for HttpsEgressProbe {
         Err(last_err.unwrap_or_else(|| NetError::Probe("all IPv4 probes failed".to_string())))
     }
 
-    fn probe_ipv6(&self) -> Result<Option<Ipv6Addr>, NetError> {
+    fn probe_ipv6(&self, ipv4: Ipv4Addr) -> Result<Ipv6Status, NetError> {
+        let mut observed_v6 = None;
         for url in IPV6_ENDPOINTS {
             if let Ok(IpAddr::V6(v6)) = self.fetch_ip(url) {
-                return Ok(Some(v6));
+                observed_v6 = Some(v6);
+                break;
             }
         }
-        Ok(None)
+        let Some(v6) = observed_v6 else {
+            return Ok(Ipv6Status::None);
+        };
+
+        let v4_geo = match self.geo.lookup_ip(IpAddr::V4(ipv4)) {
+            Ok(g) => g,
+            Err(_) => {
+                return Ok(Ipv6Status::Leaked {
+                    ip: v6,
+                    reason: "unable to verify IPv4 region".to_string(),
+                });
+            }
+        };
+        let v6_geo = match self.geo.lookup_ip(IpAddr::V6(v6)) {
+            Ok(g) => g,
+            Err(_) => {
+                return Ok(Ipv6Status::Leaked {
+                    ip: v6,
+                    reason: "unable to verify IPv6 region".to_string(),
+                });
+            }
+        };
+
+        Ok(classify_ipv6(&v4_geo, v6, &v6_geo))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn profile(cc: &str, asn: Option<u32>) -> GeoProfile {
+        GeoProfile {
+            country_code: cc.to_string(),
+            city: String::new(),
+            timezone: "UTC".to_string(),
+            locale: "en-US".to_string(),
+            accept_language: "en-US,en;q=0.9".to_string(),
+            latitude: 0.0,
+            longitude: 0.0,
+            asn,
+            organization: None,
+            provider: "test".to_string(),
+        }
+    }
+
+    #[test]
+    fn classify_ipv6_distinguishes_tunneled_from_leak() {
+        let v6 = Ipv6Addr::new(0x2a00, 0x8c40, 0xf03f, 0xa2bd, 0, 0, 0x3a3f, 0xa2bd);
+        let tunneled = classify_ipv6(&profile("DE", Some(1)), v6, &profile("de", Some(1)));
+        assert_eq!(
+            tunneled,
+            Ipv6Status::Tunneled {
+                ip: v6,
+                country_code: "de".to_string(),
+                asn: Some(1),
+            }
+        );
+
+        let leaked = classify_ipv6(&profile("DE", Some(1)), v6, &profile("US", Some(2)));
+        assert!(matches!(leaked, Ipv6Status::Leaked { .. }));
     }
 }

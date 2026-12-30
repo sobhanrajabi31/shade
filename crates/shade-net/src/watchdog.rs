@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use crate::error::NetError;
 use crate::killswitch::KillSwitch;
-use crate::probe::{EgressProbe, EgressSnapshot};
+use crate::probe::{EgressProbe, EgressSnapshot, Ipv6Status};
 
 #[derive(Debug, Clone)]
 pub struct WatchdogConfig {
@@ -35,17 +35,17 @@ impl VpnWatchdog {
         config: WatchdogConfig,
     ) -> Result<(EgressSnapshot, WatchdogHandle), NetError> {
         let ipv4 = probe.probe_ipv4()?;
-        let ipv6_leak = probe.probe_ipv6()?;
+        let ipv6_status = probe.probe_ipv6(ipv4)?;
 
         if config.fail_on_ipv6_leak {
-            if let Some(v6) = ipv6_leak {
+            if let Ipv6Status::Leaked { ip, reason } = &ipv6_status {
                 return Err(NetError::PolicyDenied(format!(
-                    "IPv6 dual-stack leak detected ({v6}); refusing to open Kill-Switch"
+                    "IPv6 leak detected ({ip} · {reason}); refusing to open Kill-Switch"
                 )));
             }
         }
 
-        let baseline = EgressSnapshot { ipv4, ipv6_leak };
+        let baseline = EgressSnapshot { ipv4, ipv6_status };
         kill_switch.open();
 
         let stop_signal = Arc::new((Mutex::new(false), Condvar::new()));

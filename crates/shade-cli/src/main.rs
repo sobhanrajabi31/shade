@@ -8,8 +8,9 @@ use std::time::Duration;
 use shade_core::{format_version, NetworkMode, SessionConfig};
 use shade_geo::OnlineGeoClient;
 use shade_net::{
-    DestinationPolicy, DnsResolver, DohResolver, EgressProbe, GatewayConfig, GatewayServer,
-    HttpsEgressProbe, KillSwitch, SystemResolver, VpnWatchdog, WatchdogConfig,
+    is_same_loopback_port, resolve_network_mode, DestinationPolicy, DnsResolver, DohResolver,
+    EgressProbe, GatewayConfig, GatewayServer, HttpsEgressProbe, Ipv6Status, KillSwitch,
+    SystemResolver, VpnWatchdog, WatchdogConfig,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -20,14 +21,17 @@ enum CliAction {
     Status,
     Probe {
         proxy: Option<String>,
+        direct_tunnel: bool,
     },
     Lookup {
         ip: IpAddr,
         proxy: Option<String>,
+        direct_tunnel: bool,
     },
     Gateway {
         port: u16,
         proxy: Option<String>,
+        direct_tunnel: bool,
         interval_secs: u64,
         allow_ipv6_leak: bool,
         doh_url: Option<String>,
@@ -45,6 +49,7 @@ fn parse_args(args: &[String]) -> Result<CliAction, String> {
         "-h" | "--help" => Ok(CliAction::Help),
         "probe" => {
             let mut proxy = None;
+            let mut direct_tunnel = false;
             let mut i = 1;
             while i < args.len() {
                 match args[i].as_str() {
@@ -56,11 +61,15 @@ fn parse_args(args: &[String]) -> Result<CliAction, String> {
                                 .ok_or_else(|| "Missing value for --proxy".to_string())?,
                         );
                     }
+                    "--direct-tunnel" => direct_tunnel = true,
                     other => return Err(format!("Unknown probe option: {other}")),
                 }
                 i += 1;
             }
-            Ok(CliAction::Probe { proxy })
+            Ok(CliAction::Probe {
+                proxy,
+                direct_tunnel,
+            })
         }
         "lookup" => {
             let ip_str = args
@@ -70,6 +79,7 @@ fn parse_args(args: &[String]) -> Result<CliAction, String> {
                 .parse::<IpAddr>()
                 .map_err(|_| format!("Invalid IP address: {ip_str}"))?;
             let mut proxy = None;
+            let mut direct_tunnel = false;
             let mut i = 2;
             while i < args.len() {
                 match args[i].as_str() {
@@ -81,15 +91,21 @@ fn parse_args(args: &[String]) -> Result<CliAction, String> {
                                 .ok_or_else(|| "Missing value for --proxy".to_string())?,
                         );
                     }
+                    "--direct-tunnel" => direct_tunnel = true,
                     other => return Err(format!("Unknown lookup option: {other}")),
                 }
                 i += 1;
             }
-            Ok(CliAction::Lookup { ip, proxy })
+            Ok(CliAction::Lookup {
+                ip,
+                proxy,
+                direct_tunnel,
+            })
         }
         "gateway" => {
             let mut port = 0u16;
             let mut proxy = None;
+            let mut direct_tunnel = false;
             let mut interval_secs = 5u64;
             let mut allow_ipv6_leak = false;
             let mut doh_url = None;
@@ -114,6 +130,7 @@ fn parse_args(args: &[String]) -> Result<CliAction, String> {
                                 .ok_or_else(|| "Missing value for --proxy".to_string())?,
                         );
                     }
+                    "--direct-tunnel" => direct_tunnel = true,
                     "--interval" => {
                         i += 1;
                         let val = args
@@ -140,6 +157,7 @@ fn parse_args(args: &[String]) -> Result<CliAction, String> {
             Ok(CliAction::Gateway {
                 port,
                 proxy,
+                direct_tunnel,
                 interval_secs: interval_secs.max(1),
                 allow_ipv6_leak,
                 doh_url,
@@ -157,13 +175,6 @@ fn version_string() -> String {
         .unwrap_or(false);
     let sha = option_env!("SHADE_GIT_SHA");
     format_version(base, prerelease, sha)
-}
-
-fn network_mode_from(proxy: Option<String>) -> NetworkMode {
-    match proxy {
-        Some(url) => NetworkMode::UpstreamProxy(url),
-        None => NetworkMode::SystemVpnTunnel,
-    }
 }
 
 fn print_online_geoip(mode: &NetworkMode, ip: IpAddr) -> bool {
@@ -200,6 +211,21 @@ fn print_online_geoip(mode: &NetworkMode, ip: IpAddr) -> bool {
     }
 }
 
+fn print_ipv6_status(status: &Ipv6Status) {
+    match status {
+        Ipv6Status::None => ui::print_ok("ipv6_status:", "none (IPv4-only · safe)"),
+        Ipv6Status::Tunneled {
+            ip, country_code, ..
+        } => ui::print_ok(
+            "ipv6_status:",
+            &format!("tunneled ({country_code} · {ip} · blocked in gateway)"),
+        ),
+        Ipv6Status::Leaked { ip, reason } => {
+            ui::print_fail("ipv6_status:", &format!("LEAK DETECTED ({ip} · {reason})"))
+        }
+    }
+}
+
 fn print_help() {
     println!("S·H·A·D·E {} — Stealth Hardened Anti-Detect Engine", version_string());
     println!();
@@ -207,21 +233,23 @@ fn print_help() {
     println!();
     println!("Commands:");
     println!("  (no args)       Launch interactive tactical console");
-    println!("  status          Show session defaults and Kill-Switch state");
+    println!("  status          Show session defaults, detected network mode, and Kill-Switch");
     println!("  probe           Probe egress IPv4/IPv6 leak status and online GeoIP/ASN");
-    println!("                  [--proxy <url>]");
+    println!("                  [--proxy <url>] [--direct-tunnel]");
     println!("  lookup <ip>     Lookup GeoIP, timezone, locale, and ASN for an IP (RAM-only)");
-    println!("                  [--proxy <url>]");
+    println!("                  [--proxy <url>] [--direct-tunnel]");
     println!("  gateway         Start fail-closed local SOCKS5 gateway + VPN drift watchdog");
-    println!("                  [--port <u16>] [--proxy <url>] [--interval <secs>]");
-    println!("                  [--doh-url <https://...>] [--system-dns] [--allow-ipv6-leak]");
+    println!("                  [--port <u16>] [--proxy <url>] [--direct-tunnel]");
+    println!("                  [--interval <secs>] [--doh-url <https://...>]");
+    println!("                  [--system-dns] [--allow-ipv6-leak]");
     println!("  -V, --version   Print version");
     println!("  -h, --help      Print help");
 }
 
-fn run_probe(proxy: Option<String>) -> bool {
-    let mode = network_mode_from(proxy);
-    let probe = match HttpsEgressProbe::new(&mode, Duration::from_secs(5)) {
+fn run_probe(proxy: Option<String>, direct_tunnel: bool) -> bool {
+    let resolved = resolve_network_mode(proxy, direct_tunnel);
+    ui::print_ok("network_mode:", &resolved.display_label());
+    let probe = match HttpsEgressProbe::new(&resolved.mode, Duration::from_secs(5)) {
         Ok(p) => p,
         Err(err) => {
             ui::print_fail("probe:", &err.to_string());
@@ -231,12 +259,11 @@ fn run_probe(proxy: Option<String>) -> bool {
     match probe.probe_ipv4() {
         Ok(v4) => {
             ui::print_ok("egress_ipv4:", &v4.to_string());
-            match probe.probe_ipv6() {
-                Ok(Some(v6)) => ui::print_fail("ipv6_leak:", &format!("DETECTED ({v6})")),
-                Ok(None) => ui::print_ok("ipv6_leak:", "none (safe)"),
+            match probe.probe_ipv6(v4) {
+                Ok(status) => print_ipv6_status(&status),
                 Err(err) => ui::print_warn("ipv6_check:", &format!("error ({err})")),
             }
-            print_online_geoip(&mode, IpAddr::V4(v4));
+            print_online_geoip(&resolved.mode, IpAddr::V4(v4));
             true
         }
         Err(err) => {
@@ -249,16 +276,27 @@ fn run_probe(proxy: Option<String>) -> bool {
 fn run_gateway(
     port: u16,
     proxy: Option<String>,
+    direct_tunnel: bool,
     interval_secs: u64,
     allow_ipv6_leak: bool,
     doh_url: Option<String>,
     system_dns: bool,
 ) -> i32 {
-    let mode = network_mode_from(proxy);
+    let resolved = resolve_network_mode(proxy, direct_tunnel);
+    if let NetworkMode::UpstreamProxy(url) = &resolved.mode {
+        if port != 0 && is_same_loopback_port(url, port) {
+            ui::print_fail(
+                "gateway:",
+                "local port conflicts with detected system proxy (loop prevented)",
+            );
+            return 1;
+        }
+    }
+
     let resolver: Arc<dyn DnsResolver> = if system_dns {
         Arc::new(SystemResolver)
     } else if let Some(url) = doh_url {
-        match DohResolver::new(vec![url], &mode, Duration::from_secs(5)) {
+        match DohResolver::new(vec![url], &resolved.mode, Duration::from_secs(5)) {
             Ok(r) => Arc::new(r),
             Err(err) => {
                 ui::print_fail("dns:", &err.to_string());
@@ -268,12 +306,14 @@ fn run_gateway(
     } else {
         Arc::new(DohResolver::default_tunnel(Duration::from_secs(5)))
     };
-    let dns_label = if system_dns {
+    let dns_label = if matches!(resolved.mode, NetworkMode::UpstreamProxy(_)) {
+        "Remote DNS via upstream proxy (zero OS DNS)"
+    } else if system_dns {
         "SystemResolver (OS DNS)"
     } else {
         "DoH (encrypted, zero OS DNS, zero ECS)"
     };
-    let probe = match HttpsEgressProbe::new(&mode, Duration::from_secs(5)) {
+    let probe = match HttpsEgressProbe::new(&resolved.mode, Duration::from_secs(5)) {
         Ok(p) => Arc::new(p),
         Err(err) => {
             ui::print_fail("probe:", &err.to_string());
@@ -299,7 +339,7 @@ fn run_gateway(
     let gw = match GatewayServer::start(
         GatewayConfig {
             bind_port: port,
-            network_mode: mode.clone(),
+            network_mode: resolved.mode.clone(),
             policy: DestinationPolicy::strict(),
             resolver,
             auth: None,
@@ -314,10 +354,12 @@ fn run_gateway(
         }
     };
 
+    ui::print_ok("network_mode:", &resolved.display_label());
     ui::print_ok("listening:", &format!("socks5h://{}", gw.local_addr()));
     ui::print_ok("dns_mode:", dns_label);
     ui::print_ok("egress_ipv4:", &baseline.ipv4.to_string());
-    print_online_geoip(&mode, IpAddr::V4(baseline.ipv4));
+    print_ipv6_status(&baseline.ipv6_status);
+    print_online_geoip(&resolved.mode, IpAddr::V4(baseline.ipv4));
     ui::print_ok("kill_switch:", &format!("{:?}", ks.state()));
 
     while ks.is_open() {
@@ -339,9 +381,10 @@ fn run_interactive() {
 
     loop {
         if redraw {
+            let net = resolve_network_mode(None, false);
             ui::clear_screen();
             ui::print_banner(&ver);
-            ui::print_posture_panel(&cfg);
+            ui::print_posture_panel(&cfg, &net);
             ui::print_menu();
             redraw = false;
         }
@@ -352,7 +395,7 @@ fn run_interactive() {
             "" | "0" | "q" | "exit" => break,
             "1" => {
                 ui::enter_screen(&ver, "Egress IP, IPv6 Leak & GeoIP / ASN Probe");
-                run_probe(None);
+                run_probe(None, false);
                 ui::pause_for_enter();
                 redraw = true;
             }
@@ -372,14 +415,14 @@ fn run_interactive() {
                         }
                     }
                 };
-                let proxy_in = ui::prompt("Upstream proxy (blank = System VPN Tunnel): ")
+                let proxy_in = ui::prompt("Upstream proxy (blank = auto-detect OS / VPN): ")
                     .unwrap_or_default();
                 let proxy = if proxy_in.is_empty() {
                     None
                 } else {
                     Some(proxy_in)
                 };
-                let _ = run_gateway(port, proxy, 5, false, None, false);
+                let _ = run_gateway(port, proxy, false, 5, false, None, false);
                 ui::pause_for_enter();
                 redraw = true;
             }
@@ -388,9 +431,11 @@ fn run_interactive() {
                 let Some(ip_in) = ui::prompt("Enter IP address: ") else {
                     break;
                 };
+                let resolved = resolve_network_mode(None, false);
+                ui::print_ok("network_mode:", &resolved.display_label());
                 match ip_in.trim().parse::<IpAddr>() {
                     Ok(ip) => {
-                        print_online_geoip(&NetworkMode::SystemVpnTunnel, ip);
+                        print_online_geoip(&resolved.mode, ip);
                     }
                     Err(_) => {
                         ui::print_fail("ip:", &format!("invalid address '{ip_in}'"));
@@ -423,23 +468,33 @@ fn main() {
         Ok(CliAction::Help) => print_help(),
         Ok(CliAction::Status) => {
             let cfg = SessionConfig::default();
+            let net = resolve_network_mode(None, false);
             ui::print_banner(&version_string());
-            ui::print_posture_panel(&cfg);
+            ui::print_posture_panel(&cfg, &net);
         }
-        Ok(CliAction::Probe { proxy }) => {
-            if !run_probe(proxy) {
+        Ok(CliAction::Probe {
+            proxy,
+            direct_tunnel,
+        }) => {
+            if !run_probe(proxy, direct_tunnel) {
                 std::process::exit(1);
             }
         }
-        Ok(CliAction::Lookup { ip, proxy }) => {
-            let mode = network_mode_from(proxy);
-            if !print_online_geoip(&mode, ip) {
+        Ok(CliAction::Lookup {
+            ip,
+            proxy,
+            direct_tunnel,
+        }) => {
+            let resolved = resolve_network_mode(proxy, direct_tunnel);
+            ui::print_ok("network_mode:", &resolved.display_label());
+            if !print_online_geoip(&resolved.mode, ip) {
                 std::process::exit(1);
             }
         }
         Ok(CliAction::Gateway {
             port,
             proxy,
+            direct_tunnel,
             interval_secs,
             allow_ipv6_leak,
             doh_url,
@@ -448,6 +503,7 @@ fn main() {
             let code = run_gateway(
                 port,
                 proxy,
+                direct_tunnel,
                 interval_secs,
                 allow_ipv6_leak,
                 doh_url,
@@ -487,13 +543,15 @@ mod tests {
             parse_args(&vec_args(&["probe", "--proxy", "socks5://127.0.0.1:10808"])),
             Ok(CliAction::Probe {
                 proxy: Some("socks5://127.0.0.1:10808".to_string()),
+                direct_tunnel: false,
             })
         );
         assert_eq!(
-            parse_args(&vec_args(&["lookup", "1.1.1.1"])),
+            parse_args(&vec_args(&["lookup", "1.1.1.1", "--direct-tunnel"])),
             Ok(CliAction::Lookup {
                 ip: "1.1.1.1".parse().unwrap(),
                 proxy: None,
+                direct_tunnel: true,
             })
         );
         assert_eq!(
@@ -501,6 +559,7 @@ mod tests {
             Ok(CliAction::Gateway {
                 port: 9055,
                 proxy: None,
+                direct_tunnel: false,
                 interval_secs: 3,
                 allow_ipv6_leak: true,
                 doh_url: Some("https://1.1.1.1/dns-query".to_string()),
