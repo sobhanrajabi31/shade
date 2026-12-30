@@ -26,7 +26,7 @@ Include as much of the following as possible:
 - **Fail-closed gateway & Kill-Switch:** Local SOCKS5 gateway binds `127.0.0.1:<port>` (`CONNECT` only; `BIND` and `UDP ASSOCIATE` rejected with `0x07`). Traffic is blocked while `Armed` or `Tripped`, and `trip()` atomically severs all live TCP pairs.
 - **Encrypted tunnel DNS:** Default RFC 8484 DoH resolver uses IP-literal endpoints (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`) with `ARCOUNT = 0` (zero EDNS Client Subnet) and a RAM-only TTL cache (`30-300s`).
 - **Destination policy:** Rejects loopback, `RFC1918`, `CGNAT`, link-local, multicast, reserved ranges, IPv6 dual-stack (by default), internal hostnames, and DNS-rebinding resolutions (`REP=0x02`).
-- **GeoIP integrity:** Downloads only from allowlisted GitHub HTTPS hosts (`github.com`, `*.githubusercontent.com`), verifies both compressed `.mmdb.gz` and extracted `.mmdb` SHA-256 digests in constant time, validates MMDB v2 parsing, and replaces the local file atomically.
+- **GeoIP integrity:** Queries only allowlisted HTTPS endpoints (`api.ip.sb`, `ipwho.is`) with `redirects(0)`, `16 KiB` response cap, strict JSON/timezone/coordinate validation, and zero disk persistence.
 - **Release checksums:** Every GitHub Release publishes `SHA256SUMS.txt` covering all platform archives, source archive, and GeoIP assets.
 
 ## Out of Scope

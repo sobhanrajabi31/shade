@@ -24,7 +24,7 @@ body:
       options:
         - Local Gateway Proxy / Kill-Switch (shade-net)
         - Encrypted DoH / DNS Leak (shade-net)
-        - Offline GeoIP / Auto-Sync (shade-geo)
+        - Online GeoIP / ASN Lookup (shade-geo)
         - Interactive Console / CLI (shade-cli)
         - Browser Engine / Fingerprint (Phase 2+)
         - Packaging / CI / Release

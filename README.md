@@ -24,8 +24,8 @@ Browsers leak hardware, locale, timezone, DNS, and WebRTC signals that link sess
 - **Fail-closed local SOCKS5 gateway:** Blocks traffic while `Armed` or `Tripped`, rejects `BIND`/`UDP ASSOCIATE` (`0x07`), and severs live TCP sockets immediately on VPN drop or IP drift.
 - **Encrypted tunnel DNS (zero OS DNS, zero ECS):** Built-in RFC 8484 DoH resolver using IP-literal endpoints (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`) with `ARCOUNT = 0` and RAM-only TTL cache (`30–300s`).
 - **Anti-leak destination policy:** Blocks loopback, RFC1918, CGNAT, link-local, multicast, IPv6 dual-stack, and DNS-rebinding addresses (`REP=0x02`).
-- **Offline GeoIP with auto-sync:** Pure-Rust MMDB v2 reader (`shade-geo`) with SHA-256-verified download/update beside the executable and live TrueColor progress bar.
-- **Interactive tactical console (`v0.1.1-test`):** 3D TrueColor banner, dedicated full-screen views, automatic terminal launch on Linux desktop double-click, and aligned status output.
+- **Online RAM-only GeoIP & ASN lookup:** Queries `api.ip.sb` (with `ipwho.is` fallback) in memory for country, city, timezone, locale, and ASN/organization — zero `.mmdb` files written to disk.
+- **Interactive tactical console:** 3D TrueColor banner, dedicated full-screen views, automatic terminal launch on Linux desktop double-click, and aligned status output.
 
 ## Architecture & Roadmap
 
@@ -42,15 +42,14 @@ Download the latest archive for your platform from [Releases](https://github.com
 | Linux x64 | `SHADE-Linux-x64.tar.gz` | Extract, `chmod +x shade`, double-click or run `./shade` |
 | macOS ARM64 | `SHADE-macOS-ARM64.zip` | Extract `SHADE.app` (ad-hoc signed, not notarized) |
 | macOS Intel | `SHADE-macOS-Intel.zip` | Extract `SHADE.app` (ad-hoc signed, not notarized) |
-| Offline GeoIP DB | `shade-geoip.mmdb.gz` + `.sha256` | Auto-downloaded beside the binary on first launch |
 
 CLI commands:
 
 ```bash
 shade status
-shade probe [--proxy <url>] [--geoip <path.mmdb>]
-shade geoip-sync [--proxy <url>] [--force]
-shade gateway [--port <u16>] [--proxy <url>] [--geoip <path.mmdb>] [--interval <secs>] [--doh-url <https://...>] [--system-dns] [--allow-ipv6-leak]
+shade probe [--proxy <url>]
+shade lookup <ip> [--proxy <url>]
+shade gateway [--port <u16>] [--proxy <url>] [--interval <secs>] [--doh-url <https://...>] [--system-dns] [--allow-ipv6-leak]
 ```
 
 ## Releases & Versioning
@@ -60,7 +59,7 @@ shade gateway [--port <u16>] [--proxy <url>] [--geoip <path.mmdb>] [--interval <
 - `main` / `master` pushes publish official `v<version>` releases (deleting matching `v<version>-*` pre-releases first).
 - `feat/**`, `fix/**`, `hotfix/**`, and `stage/**` pushes publish `v<version>-test` pre-releases.
 - `scripts/render_release_notes.py` renders `## 🚀 Highlights`, the platform Download table, `Rollback-Lock` metadata, and annotated git tags from [CHANGELOG.md](CHANGELOG.md).
-- `.github/workflows/build.yml` publishes Windows x64, Linux x64, macOS ARM64/Intel, Source archive, `shade-geoip.mmdb.gz` + `.sha256`, and `SHA256SUMS.txt`.
+- `.github/workflows/build.yml` publishes Windows x64, Linux x64, macOS ARM64/Intel, Source archive, and `SHA256SUMS.txt`.
 
 ## Build from Source
 

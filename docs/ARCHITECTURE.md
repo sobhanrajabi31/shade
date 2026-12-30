@@ -54,9 +54,9 @@ No packet leaves the engine until `shade-core` verifies egress IP, resolves offl
 - **Zero-OS-DNS, Zero-ECS DoH (`crates/shade-net/src/dns.rs`):** RFC 8484 resolver with IP-literal defaults (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`), `ARCOUNT = 0`, RAM-only TTL cache (`30–300s`), and `validate_resolved_ipv4` anti-DNS-rebinding gate (`REP=0x02`).
 - **Anti-leak policy (`policy.rs`):** blocks loopback, RFC1918, CGNAT, link-local, multicast, IPv6 dual-stack (by default), and internal hostnames.
 
-### `shade-geo` (Offline GeoIP & Auto-Sync)
-- Zero-C-dependency MMDB v2 binary reader (`mmdb.rs`: `24`/`28`/`32`-bit records, `MAX_DECODE_DEPTH = 32`) + `tz_locale.rs` (60+ countries, multi-zone fallback timezones).
-- **Option B Distribution (`sha256.rs`, `sync.rs`):** CI publishes `shade-geoip.mmdb.gz` + `shade-geoip.mmdb.sha256` separately so platform archives stay slim. Client checks local FIPS 180-4 SHA-256, downloads only from allowlisted GitHub HTTPS hosts (`github.com`, `*.githubusercontent.com`), verifies both `.gz` and extracted `.mmdb` hashes, validates MMDB v2 parsing, and atomically replaces `<exe_dir>/shade-geoip.mmdb`.
+### `shade-geo` (RAM-Only Online GeoIP & ASN)
+- Queries `https://api.ip.sb/geoip/<ip>` with `https://ipwho.is/<ip>` fallback over HTTPS (`redirects(0)`, `16 KiB` cap, strict host allowlist, `std`-only JSON parser in `json.rs`).
+- Maps egress IP to `country_code`, `city`, `timezone`, `locale`, `accept_language`, `latitude`/`longitude`, `asn`, and `organization` purely in RAM (zero `.mmdb` disk trace).
 
 ### `shade-cli` (Interactive Console & CLI)
 - Win32 UTF-8 + VT100 TrueColor init (`SetConsoleOutputCP(65001)`, `ENABLE_VIRTUAL_TERMINAL_PROCESSING`), 3D banner, dedicated sub-screens (`ui::enter_screen`), live progress bar, aligned `SLATE` labels (`ui::print_fail`), and Linux GUI double-click terminal auto-launch (`SHADE_IN_TERMINAL=1`).

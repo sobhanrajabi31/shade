@@ -9,7 +9,7 @@ Public repository (`MPL-2.0`). 100% cloud builds on GitHub Actions. Primary egre
 | 0 | Infrastructure & CI | `.gitignore`, agent skills, `build.yml`, `build-macos-attach.yml`, `sync-release-notes.yml`, workspace scaffold, `docs/`, `CHANGELOG.md`, `README.md` | `v0.1.0` published across GitHub Actions runners with green tests. |
 | 1 | Networking, GeoIP & Kill-Switch | `shade-net` SOCKS5 gateway (`127.0.0.1:<port>`), `SystemVpnTunnel` watchdog, `UpstreamProxy` chaining, fail-closed Kill-Switch, `shade-geo` offline MMDB | Offline tests verify socket severance on trip and IP -> city/timezone/locale lookup. |
 | 1.5 | Single-Tunnel Encrypted DoH | Zero-OS-DNS, zero-ECS RFC 8484 DoH resolver (`shade-net::dns`) with IP-literal endpoints, RAM TTL cache, anti-DNS-rebinding gate | Gateway resolves domains inside the tunnel without touching OS DNS or sending ECS. |
-| 1.6 | Interactive Console & GeoIP Auto-Sync | TrueColor 3D console, dedicated sub-screens, Linux desktop double-click launch, Option B GeoIP asset + SHA-256 auto-sync, Two-Audience release docs | `v0.1.1-test` launches interactively on Windows/Linux and auto-syncs `shade-geoip.mmdb`. |
+| 1.6 | Interactive Console & Online GeoIP | TrueColor 3D console, dedicated sub-screens, Linux desktop double-click launch, RAM-only `api.ip.sb` + `ipwho.is` GeoIP/ASN, Two-Audience release docs | Clean official `v0.1.0` published on `main` with stale pre-releases removed. |
 | 2 | Ghost Browser MVP (Camoufox) | `shade-identity` (`CAMOU_CONFIG_*`), `shade-ephemeral` RAM/temp profile + `Burn`, OS Location/Wi-Fi BSSID lock, optional ASN/Hosting warning, Camoufox backend | Single `shade` command opens a browser matched to VPN IP; closing/burning leaves zero disk trace. |
 | 3 | `shade-qa-mcp` & Audit Harness | Local `tools/stealth-harness/` + Python `tools/shade-qa-mcp/` (`fetch_ci_build`, `launch_and_screenshot`, `run_stealth_audit`, `simulate_vpn_drop`, `verify_zero_trace`) | Automated audit captures screenshots, runs leak/FP checks, and verifies zero disk residue. |
 | 4 | Minimal Ghost UI | `ui/` (`userChrome.css`, `policies.json`), stripped chrome, `S·H·A·D·E` start page, live HUD pill (token WS), Kill-Switch interstitial, `Burn` shortcut | UI verified across screenshots via `shade-qa-mcp`. |
@@ -18,17 +18,12 @@ Public repository (`MPL-2.0`). 100% cloud builds on GitHub Actions. Primary egre
 
 ## Completed Checklists
 
-### Phase 0, 1 & 1.5 (`v0.1.0`)
+### Phase 0–1.6 (Consolidated into `v0.1.0`)
 - [x] Ignore local scratch/build outputs in `.gitignore`
-- [x] Add `build.yml`, `build-macos-attach.yml`, `sync-release-notes.yml`
+- [x] Add `build.yml`, `build-macos-attach.yml`, `pages.yml`, `sync-release-notes.yml`
 - [x] Scaffold `shade-core`, `shade-geo`, `shade-net`, `shade-cli` (`MPL-2.0`)
-- [x] Implement MMDB v2 reader, `tz_locale`, `DestinationPolicy`, `KillSwitch`, SOCKS5 gateway, `HttpsEgressProbe`, `VpnWatchdog`, and RFC 8484 DoH (`ARCOUNT = 0`)
-- [x] Publish official `v0.1.0`
-
-### Phase 1.6 (`v0.1.1-test`)
+- [x] Implement `DestinationPolicy`, `KillSwitch`, SOCKS5 gateway, `HttpsEgressProbe`, `VpnWatchdog`, and RFC 8484 DoH (`ARCOUNT = 0`)
+- [x] Replace offline MMDB with RAM-only online GeoIP (`api.ip.sb` + `ipwho.is` fallback) and ASN/Org reporting
 - [x] Win32 UTF-8/VT100 TrueColor init, 3D banner, dedicated sub-screens (`ui::enter_screen`), clear/redraw on `Enter`
-- [x] Linux GUI double-click terminal auto-launch (`SHADE_IN_TERMINAL=1`) and `.mmdb` quote trimming
-- [x] Option B GeoIP CI asset (`shade-geoip.mmdb.gz` + `.sha256`), FIPS 180-4 SHA-256, host-allowlisted streaming downloader, live progress bar
-- [x] Neutral aligned labels (`ui::print_fail`) without `✖`
-- [x] Two-Audience `concise-release-docs` skill, `scripts/render_release_notes.py`, `README.fa.md`, annotated tag generation
-- [ ] Merge `feat/interactive-console` to `main` to publish official `v0.1.1`
+- [x] Linux GUI double-click terminal auto-launch (`SHADE_IN_TERMINAL=1`) and neutral aligned labels (`ui::print_fail`)
+- [x] Two-Audience `concise-release-docs` skill, `scripts/render_release_notes.py`, `README.fa.md`, issue templates, `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`

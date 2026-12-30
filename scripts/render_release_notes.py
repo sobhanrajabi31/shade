@@ -69,7 +69,6 @@ def render_download_table(
     repo: str,
     tag: str,
     macos_ready: bool,
-    with_geoip: bool,
 ) -> str:
     base = f"https://github.com/{repo}/releases/download/{tag}"
 
@@ -92,11 +91,6 @@ def render_download_table(
         f"| **macOS** (Intel) | {mac_intel} |",
     ]
 
-    if with_geoip:
-        geo_gz = badge_link("MMDB.GZ", "0EA5E9", f"{base}/shade-geoip.mmdb.gz", "GeoIP MMDB")
-        geo_sha = badge_link("SHA256", "334155", f"{base}/shade-geoip.mmdb.sha256", "GeoIP SHA256")
-        rows.append(f"| **Offline GeoIP DB** (auto-synced) | {geo_gz} {geo_sha} |")
-
     src = badge_link("Source ZIP", "10B981", f"{base}/SHADE-Source.zip", "Source Archive")
     sums = badge_link("SHA256SUMS", "475569", f"{base}/SHA256SUMS.txt", "SHA256SUMS")
     rows.append(f"| **Source & Checksums** | {src} {sums} |")
@@ -112,10 +106,9 @@ def render_release_notes(
     branch: str | None,
     commit: str | None,
     macos_ready: bool,
-    with_geoip: bool,
 ) -> str:
     bullet_block = "\n".join(highlights) if highlights else f"- **Maintenance:** Release {tag}."
-    table = render_download_table(repo, tag, macos_ready=macos_ready, with_geoip=with_geoip)
+    table = render_download_table(repo, tag, macos_ready=macos_ready)
 
     if prerelease:
         ref = branch or tag
@@ -170,7 +163,6 @@ def main() -> int:
     parser.add_argument("--branch", default=None)
     parser.add_argument("--commit", default=None)
     parser.add_argument("--macos-ready", action="store_true")
-    parser.add_argument("--with-geoip", action="store_true")
     parser.add_argument("--tag-annotation", default=None)
     parser.add_argument("--output", default=None)
     args = parser.parse_args()
@@ -192,7 +184,6 @@ def main() -> int:
         branch=args.branch,
         commit=args.commit,
         macos_ready=args.macos_ready,
-        with_geoip=args.with_geoip,
     )
 
     if args.output:

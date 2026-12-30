@@ -1,15 +1,12 @@
 mod ui;
 
 use std::net::IpAddr;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
 use shade_core::{format_version, NetworkMode, SessionConfig};
-use shade_geo::sha256::sha256_file;
-use shade_geo::sync::{default_geoip_path, sync_geoip, SyncConfig, SyncOutcome};
-use shade_geo::GeoDatabase;
+use shade_geo::OnlineGeoClient;
 use shade_net::{
     DestinationPolicy, DnsResolver, DohResolver, EgressProbe, GatewayConfig, GatewayServer,
     HttpsEgressProbe, KillSwitch, SystemResolver, VpnWatchdog, WatchdogConfig,
@@ -23,16 +20,14 @@ enum CliAction {
     Status,
     Probe {
         proxy: Option<String>,
-        geoip: Option<PathBuf>,
     },
-    GeoipSync {
+    Lookup {
+        ip: IpAddr,
         proxy: Option<String>,
-        force: bool,
     },
     Gateway {
         port: u16,
         proxy: Option<String>,
-        geoip: Option<PathBuf>,
         interval_secs: u64,
         allow_ipv6_leak: bool,
         doh_url: Option<String>,
@@ -50,7 +45,6 @@ fn parse_args(args: &[String]) -> Result<CliAction, String> {
         "-h" | "--help" => Ok(CliAction::Help),
         "probe" => {
             let mut proxy = None;
-            let mut geoip = None;
             let mut i = 1;
             while i < args.len() {
                 match args[i].as_str() {
@@ -61,24 +55,22 @@ fn parse_args(args: &[String]) -> Result<CliAction, String> {
                                 .cloned()
                                 .ok_or_else(|| "Missing value for --proxy".to_string())?,
                         );
-                    }
-                    "--geoip" => {
-                        i += 1;
-                        geoip = Some(PathBuf::from(
-                            args.get(i)
-                                .ok_or_else(|| "Missing value for --geoip".to_string())?,
-                        ));
                     }
                     other => return Err(format!("Unknown probe option: {other}")),
                 }
                 i += 1;
             }
-            Ok(CliAction::Probe { proxy, geoip })
+            Ok(CliAction::Probe { proxy })
         }
-        "geoip-sync" => {
+        "lookup" => {
+            let ip_str = args
+                .get(1)
+                .ok_or_else(|| "Missing IP address for lookup".to_string())?;
+            let ip = ip_str
+                .parse::<IpAddr>()
+                .map_err(|_| format!("Invalid IP address: {ip_str}"))?;
             let mut proxy = None;
-            let mut force = false;
-            let mut i = 1;
+            let mut i = 2;
             while i < args.len() {
                 match args[i].as_str() {
                     "--proxy" => {
@@ -89,17 +81,15 @@ fn parse_args(args: &[String]) -> Result<CliAction, String> {
                                 .ok_or_else(|| "Missing value for --proxy".to_string())?,
                         );
                     }
-                    "--force" => force = true,
-                    other => return Err(format!("Unknown geoip-sync option: {other}")),
+                    other => return Err(format!("Unknown lookup option: {other}")),
                 }
                 i += 1;
             }
-            Ok(CliAction::GeoipSync { proxy, force })
+            Ok(CliAction::Lookup { ip, proxy })
         }
         "gateway" => {
             let mut port = 0u16;
             let mut proxy = None;
-            let mut geoip = None;
             let mut interval_secs = 5u64;
             let mut allow_ipv6_leak = false;
             let mut doh_url = None;
@@ -123,13 +113,6 @@ fn parse_args(args: &[String]) -> Result<CliAction, String> {
                                 .cloned()
                                 .ok_or_else(|| "Missing value for --proxy".to_string())?,
                         );
-                    }
-                    "--geoip" => {
-                        i += 1;
-                        geoip = Some(PathBuf::from(
-                            args.get(i)
-                                .ok_or_else(|| "Missing value for --geoip".to_string())?,
-                        ));
                     }
                     "--interval" => {
                         i += 1;
@@ -157,7 +140,6 @@ fn parse_args(args: &[String]) -> Result<CliAction, String> {
             Ok(CliAction::Gateway {
                 port,
                 proxy,
-                geoip,
                 interval_secs: interval_secs.max(1),
                 allow_ipv6_leak,
                 doh_url,
@@ -184,119 +166,37 @@ fn network_mode_from(proxy: Option<String>) -> NetworkMode {
     }
 }
 
-fn current_release_tag() -> String {
-    let base = env!("CARGO_PKG_VERSION");
-    let prerelease = option_env!("SHADE_PRERELEASE")
-        .map(|v| v.eq_ignore_ascii_case("true"))
-        .unwrap_or(false);
-    if prerelease {
-        format!("v{base}-test")
-    } else {
-        format!("v{base}")
-    }
-}
-
-fn auto_geoip_path(explicit: Option<PathBuf>) -> Option<PathBuf> {
-    if explicit.is_some() {
-        return explicit;
-    }
-    let default = default_geoip_path();
-    if default.exists() {
-        Some(default)
-    } else {
-        None
-    }
-}
-
-fn geoip_status_label() -> String {
-    let path = default_geoip_path();
-    if !path.exists() {
-        return "missing (will download on sync)".to_string();
-    }
-    match sha256_file(&path) {
-        Ok(hash) => format!("ready ({})", &hash[..8]),
-        Err(_) => "present (unreadable)".to_string(),
-    }
-}
-
-fn run_geoip_sync(proxy: Option<String>, force: bool) -> bool {
-    let config = SyncConfig {
-        target_path: default_geoip_path(),
-        release_tag: Some(current_release_tag()),
-        network_mode: network_mode_from(proxy),
-        timeout: Duration::from_secs(30),
-        force,
+fn print_online_geoip(mode: &NetworkMode, ip: IpAddr) -> bool {
+    let client = match OnlineGeoClient::new(mode, Duration::from_secs(5)) {
+        Ok(c) => c,
+        Err(err) => {
+            ui::print_fail("geoip:", &err.to_string());
+            return false;
+        }
     };
-    let result = sync_geoip(&config, |progress| {
-        ui::print_progress_bar(&progress);
-    });
-    println!();
-    match result {
-        Ok(SyncOutcome::UpToDate { path, sha256 }) => {
-            ui::print_ok(
-                "geoip:",
-                &format!("up to date ({}) at {}", &sha256[..8], path.display()),
-            );
-            true
-        }
-        Ok(SyncOutcome::Downloaded {
-            path,
-            sha256,
-            bytes,
-        }) => {
-            let mb = (bytes as f64) / (1024.0 * 1024.0);
-            ui::print_ok(
-                "geoip:",
-                &format!(
-                    "downloaded {mb:.1} MB ({}) -> {}",
-                    &sha256[..8],
-                    path.display()
-                ),
-            );
-            true
-        }
-        Ok(SyncOutcome::Updated {
-            path,
-            sha256,
-            bytes,
-        }) => {
-            let mb = (bytes as f64) / (1024.0 * 1024.0);
-            ui::print_ok(
-                "geoip:",
-                &format!(
-                    "updated to {mb:.1} MB ({}) -> {}",
-                    &sha256[..8],
-                    path.display()
-                ),
-            );
+    match client.lookup_ip(ip) {
+        Ok(geo) => {
+            let loc = if geo.city.is_empty() {
+                geo.country_code.clone()
+            } else {
+                format!("{} / {}", geo.country_code, geo.city)
+            };
+            ui::print_ok("location:", &loc);
+            ui::print_ok("timezone:", &geo.timezone);
+            ui::print_ok("locale:", &format!("{} | {}", geo.locale, geo.accept_language));
+            match (geo.asn, geo.organization.as_deref()) {
+                (Some(asn), Some(org)) => ui::print_ok("asn / org:", &format!("AS{asn} · {org}")),
+                (Some(asn), None) => ui::print_ok("asn / org:", &format!("AS{asn}")),
+                (None, Some(org)) => ui::print_ok("asn / org:", org),
+                (None, None) => {}
+            }
+            ui::print_ok("geoip_src:", &format!("{} (RAM-only)", geo.provider));
             true
         }
         Err(err) => {
-            ui::print_warn("geoip sync:", &err.to_string());
+            ui::print_fail("geoip:", &err.to_string());
             false
         }
-    }
-}
-
-fn print_geoip(path: Option<&PathBuf>, ip: IpAddr) {
-    let Some(db_path) = path else {
-        return;
-    };
-    match GeoDatabase::from_file(db_path) {
-        Ok(db) => match db.lookup(ip) {
-            Ok(Some(geo)) => {
-                ui::print_ok(
-                    "geoip:",
-                    &format!(
-                        "{} / {} | tz={} | locale={} | accept={}",
-                        geo.country_code, geo.city, geo.timezone, geo.locale, geo.accept_language
-                    ),
-                );
-            }
-            Ok(None) => ui::print_warn("geoip:", &format!("no record for {ip}")),
-            Err(err) => ui::print_fail("geoip:", &format!("lookup failed ({err})")),
-        },
-        Err(err) => ui::print_fail("geoip:", &format!("open failed ({err})")),
     }
 }
 
@@ -308,24 +208,23 @@ fn print_help() {
     println!("Commands:");
     println!("  (no args)       Launch interactive tactical console");
     println!("  status          Show session defaults and Kill-Switch state");
-    println!("  probe           Probe egress IPv4/IPv6 leak status and optional MMDB GeoIP");
-    println!("                  [--proxy <url>] [--geoip <path.mmdb>]");
-    println!("  geoip-sync      Download/update shade-geoip.mmdb with SHA-256 verification");
-    println!("                  [--proxy <url>] [--force]");
+    println!("  probe           Probe egress IPv4/IPv6 leak status and online GeoIP/ASN");
+    println!("                  [--proxy <url>]");
+    println!("  lookup <ip>     Lookup GeoIP, timezone, locale, and ASN for an IP (RAM-only)");
+    println!("                  [--proxy <url>]");
     println!("  gateway         Start fail-closed local SOCKS5 gateway + VPN drift watchdog");
-    println!("                  [--port <u16>] [--proxy <url>] [--geoip <path.mmdb>]");
-    println!("                  [--interval <secs>] [--allow-ipv6-leak]");
-    println!("                  [--doh-url <https://...>] [--system-dns]");
+    println!("                  [--port <u16>] [--proxy <url>] [--interval <secs>]");
+    println!("                  [--doh-url <https://...>] [--system-dns] [--allow-ipv6-leak]");
     println!("  -V, --version   Print version");
     println!("  -h, --help      Print help");
 }
 
-fn run_probe(proxy: Option<String>, geoip: Option<PathBuf>) -> bool {
+fn run_probe(proxy: Option<String>) -> bool {
     let mode = network_mode_from(proxy);
     let probe = match HttpsEgressProbe::new(&mode, Duration::from_secs(5)) {
         Ok(p) => p,
         Err(err) => {
-            ui::print_err(&err.to_string());
+            ui::print_fail("probe:", &err.to_string());
             return false;
         }
     };
@@ -337,7 +236,7 @@ fn run_probe(proxy: Option<String>, geoip: Option<PathBuf>) -> bool {
                 Ok(None) => ui::print_ok("ipv6_leak:", "none (safe)"),
                 Err(err) => ui::print_warn("ipv6_check:", &format!("error ({err})")),
             }
-            print_geoip(auto_geoip_path(geoip).as_ref(), IpAddr::V4(v4));
+            print_online_geoip(&mode, IpAddr::V4(v4));
             true
         }
         Err(err) => {
@@ -350,7 +249,6 @@ fn run_probe(proxy: Option<String>, geoip: Option<PathBuf>) -> bool {
 fn run_gateway(
     port: u16,
     proxy: Option<String>,
-    geoip: Option<PathBuf>,
     interval_secs: u64,
     allow_ipv6_leak: bool,
     doh_url: Option<String>,
@@ -363,7 +261,7 @@ fn run_gateway(
         match DohResolver::new(vec![url], &mode, Duration::from_secs(5)) {
             Ok(r) => Arc::new(r),
             Err(err) => {
-                ui::print_err(&err.to_string());
+                ui::print_fail("dns:", &err.to_string());
                 return 1;
             }
         }
@@ -378,7 +276,7 @@ fn run_gateway(
     let probe = match HttpsEgressProbe::new(&mode, Duration::from_secs(5)) {
         Ok(p) => Arc::new(p),
         Err(err) => {
-            ui::print_err(&err.to_string());
+            ui::print_fail("probe:", &err.to_string());
             return 1;
         }
     };
@@ -401,7 +299,7 @@ fn run_gateway(
     let gw = match GatewayServer::start(
         GatewayConfig {
             bind_port: port,
-            network_mode: mode,
+            network_mode: mode.clone(),
             policy: DestinationPolicy::strict(),
             resolver,
             auth: None,
@@ -411,7 +309,7 @@ fn run_gateway(
     ) {
         Ok(h) => h,
         Err(err) => {
-            ui::print_err(&format!("Failed to start gateway: {err}"));
+            ui::print_fail("gateway:", &format!("failed to start ({err})"));
             return 1;
         }
     };
@@ -419,7 +317,7 @@ fn run_gateway(
     ui::print_ok("listening:", &format!("socks5h://{}", gw.local_addr()));
     ui::print_ok("dns_mode:", dns_label);
     ui::print_ok("egress_ipv4:", &baseline.ipv4.to_string());
-    print_geoip(auto_geoip_path(geoip).as_ref(), IpAddr::V4(baseline.ipv4));
+    print_online_geoip(&mode, IpAddr::V4(baseline.ipv4));
     ui::print_ok("kill_switch:", &format!("{:?}", ks.state()));
 
     while ks.is_open() {
@@ -437,19 +335,13 @@ fn run_interactive() {
     }
     let cfg = SessionConfig::default();
     let ver = version_string();
-
-    // Auto-sync GeoIP on first launch (download if missing, update only if hash differs).
-    ui::enter_screen(&ver, "Offline GeoIP Auto-Sync");
-    let sync_ok = run_geoip_sync(None, false);
-    thread::sleep(Duration::from_millis(if sync_ok { 700 } else { 1500 }));
-
     let mut redraw = true;
 
     loop {
         if redraw {
             ui::clear_screen();
             ui::print_banner(&ver);
-            ui::print_posture_panel(&cfg, &geoip_status_label());
+            ui::print_posture_panel(&cfg);
             ui::print_menu();
             redraw = false;
         }
@@ -459,8 +351,8 @@ fn run_interactive() {
         match choice.to_ascii_lowercase().as_str() {
             "" | "0" | "q" | "exit" => break,
             "1" => {
-                ui::enter_screen(&ver, "Egress IP & IPv6 Leak Probe");
-                run_probe(None, None);
+                ui::enter_screen(&ver, "Egress IP, IPv6 Leak & GeoIP / ASN Probe");
+                run_probe(None);
                 ui::pause_for_enter();
                 redraw = true;
             }
@@ -473,7 +365,7 @@ fn run_interactive() {
                     match port_str.parse::<u16>() {
                         Ok(p) => p,
                         Err(_) => {
-                            ui::print_err("Invalid port number.");
+                            ui::print_fail("port:", "invalid port number");
                             ui::pause_for_enter();
                             redraw = true;
                             continue;
@@ -487,19 +379,22 @@ fn run_interactive() {
                 } else {
                     Some(proxy_in)
                 };
-                let _ = run_gateway(port, proxy, None, 5, false, None, false);
+                let _ = run_gateway(port, proxy, 5, false, None, false);
                 ui::pause_for_enter();
                 redraw = true;
             }
             "3" => {
-                ui::enter_screen(&ver, "Sync / Update Offline GeoIP Database");
-                let path_in = ui::prompt("Custom .mmdb path (blank = auto-sync from GitHub Release): ")
-                    .unwrap_or_default();
-                let path_clean = path_in.trim_matches(|c| c == '"' || c == '\'');
-                if path_clean.is_empty() {
-                    let _ = run_geoip_sync(None, false);
-                } else {
-                    run_probe(None, Some(PathBuf::from(path_clean)));
+                ui::enter_screen(&ver, "Lookup Custom IP (GeoIP / ASN)");
+                let Some(ip_in) = ui::prompt("Enter IP address: ") else {
+                    break;
+                };
+                match ip_in.trim().parse::<IpAddr>() {
+                    Ok(ip) => {
+                        print_online_geoip(&NetworkMode::SystemVpnTunnel, ip);
+                    }
+                    Err(_) => {
+                        ui::print_fail("ip:", &format!("invalid address '{ip_in}'"));
+                    }
                 }
                 ui::pause_for_enter();
                 redraw = true;
@@ -529,22 +424,22 @@ fn main() {
         Ok(CliAction::Status) => {
             let cfg = SessionConfig::default();
             ui::print_banner(&version_string());
-            ui::print_posture_panel(&cfg, &geoip_status_label());
+            ui::print_posture_panel(&cfg);
         }
-        Ok(CliAction::GeoipSync { proxy, force }) => {
-            if !run_geoip_sync(proxy, force) {
+        Ok(CliAction::Probe { proxy }) => {
+            if !run_probe(proxy) {
                 std::process::exit(1);
             }
         }
-        Ok(CliAction::Probe { proxy, geoip }) => {
-            if !run_probe(proxy, geoip) {
+        Ok(CliAction::Lookup { ip, proxy }) => {
+            let mode = network_mode_from(proxy);
+            if !print_online_geoip(&mode, ip) {
                 std::process::exit(1);
             }
         }
         Ok(CliAction::Gateway {
             port,
             proxy,
-            geoip,
             interval_secs,
             allow_ipv6_leak,
             doh_url,
@@ -553,7 +448,6 @@ fn main() {
             let code = run_gateway(
                 port,
                 proxy,
-                geoip,
                 interval_secs,
                 allow_ipv6_leak,
                 doh_url,
@@ -588,19 +482,18 @@ mod tests {
     }
 
     #[test]
-    fn parses_probe_and_gateway_commands() {
+    fn parses_probe_lookup_and_gateway_commands() {
         assert_eq!(
             parse_args(&vec_args(&["probe", "--proxy", "socks5://127.0.0.1:10808"])),
             Ok(CliAction::Probe {
                 proxy: Some("socks5://127.0.0.1:10808".to_string()),
-                geoip: None,
             })
         );
         assert_eq!(
-            parse_args(&vec_args(&["geoip-sync", "--force", "--proxy", "socks5://127.0.0.1:10808"])),
-            Ok(CliAction::GeoipSync {
-                proxy: Some("socks5://127.0.0.1:10808".to_string()),
-                force: true,
+            parse_args(&vec_args(&["lookup", "1.1.1.1"])),
+            Ok(CliAction::Lookup {
+                ip: "1.1.1.1".parse().unwrap(),
+                proxy: None,
             })
         );
         assert_eq!(
@@ -608,7 +501,6 @@ mod tests {
             Ok(CliAction::Gateway {
                 port: 9055,
                 proxy: None,
-                geoip: None,
                 interval_secs: 3,
                 allow_ipv6_leak: true,
                 doh_url: Some("https://1.1.1.1/dns-query".to_string()),
