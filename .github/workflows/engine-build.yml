@@ -121,10 +121,11 @@ jobs:
         env:
           SRC_URL: ${{ needs.resolve.outputs.url }}
           SRC_SHA256: ${{ needs.resolve.outputs.sha256 }}
-          SCCACHE_DIR: ~/.cache/sccache
           MOZ_NOSPAM: "1"
         run: |
           set -euo pipefail
+          export SCCACHE_DIR="$HOME/.cache/sccache"
+          mkdir -p "$SCCACHE_DIR"
           curl -fsSL -o firefox.source.tar.xz "$SRC_URL"
           echo "${SRC_SHA256}  firefox.source.tar.xz" | sha256sum -c -
 
@@ -202,6 +203,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $env:SCCACHE_DIR = "$env:LOCALAPPDATA\Mozilla\sccache"
+          New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\Mozilla\sccache" | Out-Null
           Invoke-WebRequest -Uri $env:SRC_URL -OutFile firefox.source.tar.xz
           $actual = (Get-FileHash firefox.source.tar.xz -Algorithm SHA256).Hash.ToLower()
           if ($actual -ne $env:SRC_SHA256.ToLower()) {
@@ -216,7 +218,10 @@ jobs:
           Copy-Item engine/mozconfig.windows-x64 src/.mozconfig
 
           $posixSrc = "$((Get-Location).Path -replace '\\','/')/src"
-          & "C:\mozilla-build\msys2\usr\bin\bash.exe" -lc "export PATH=/c/mozilla-build/bin:/c/mozilla-build/python3:/c/mozilla-build/python3/Scripts:/c/mozilla-build/msys2/usr/bin:\$PATH && cd '$posixSrc' && ./mach --no-interactive bootstrap --application-choice=browser && ./mach build && ./mach package"
+          & "C:\mozilla-build\msys2\usr\bin\bash.exe" -lc "export PATH=\$HOME/.mozbuild/sccache:/c/mozilla-build/bin:/c/mozilla-build/python3:/c/mozilla-build/python3/Scripts:/c/mozilla-build/msys2/usr/bin:/c/Windows/System32:/c/Windows/System32/WindowsPowerShell/v1.0:\$PATH && cd '$posixSrc' && ./mach --no-interactive bootstrap --application-choice=browser && ./mach build && ./mach package"
+          if ($LASTEXITCODE -ne 0) {
+            throw "MozillaBuild mach failed with exit code $LASTEXITCODE"
+          }
 
           $distDir = if (Test-Path "src\obj-shade\dist\shade-engine") {
             "src\obj-shade\dist\shade-engine"
@@ -261,10 +266,12 @@ jobs:
         env:
           SRC_URL: ${{ needs.resolve.outputs.url }}
           SRC_SHA256: ${{ needs.resolve.outputs.sha256 }}
-          SCCACHE_DIR: ~/Library/Caches/Mozilla.sccache
           MOZ_NOSPAM: "1"
         run: |
           set -euo pipefail
+          export SCCACHE_DIR="$HOME/Library/Caches/Mozilla.sccache"
+          mkdir -p "$SCCACHE_DIR"
+          export PATH="$HOME/.mozbuild/sccache:$PATH"
           curl -fsSL -o firefox.source.tar.xz "$SRC_URL"
           echo "${SRC_SHA256}  firefox.source.tar.xz" | shasum -a 256 -c -
 
