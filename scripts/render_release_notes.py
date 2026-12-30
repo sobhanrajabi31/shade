@@ -69,6 +69,7 @@ def render_download_table(
     repo: str,
     tag: str,
     macos_ready: bool,
+    engines_ready: bool = False,
 ) -> str:
     base = f"https://github.com/{repo}/releases/download/{tag}"
 
@@ -82,18 +83,35 @@ def render_download_table(
         mac_arm = badge_static("Building...", "6B7280", "macOS ARM64 building")
         mac_intel = badge_static("Building...", "6B7280", "macOS Intel building")
 
-    rows = [
-        "| Platform | Download |",
-        "| :--- | :--- |",
-        f"| **Windows** (x64) | {win} |",
-        f"| **Linux** (x64) | {linux} |",
-        f"| **macOS** (Apple Silicon) | {mac_arm} |",
-        f"| **macOS** (Intel) | {mac_intel} |",
-    ]
-
     src = badge_link("Source ZIP", "10B981", f"{base}/SHADE-Source.zip", "Source Archive")
     sums = badge_link("SHA256SUMS", "475569", f"{base}/SHA256SUMS.txt", "SHA256SUMS")
-    rows.append(f"| **Source & Checksums** | {src} {sums} |")
+
+    if not engines_ready:
+        rows = [
+            "| Platform | Download |",
+            "| :--- | :--- |",
+            f"| **Windows** (x64) | {win} |",
+            f"| **Linux** (x64) | {linux} |",
+            f"| **macOS** (Apple Silicon) | {mac_arm} |",
+            f"| **macOS** (Intel) | {mac_intel} |",
+            f"| **Source & Checksums** | {src} {sums} |",
+        ]
+        return "\n".join(rows)
+
+    eng_win = badge_link("Engine ZIP", "0369A1", f"{base}/SHADE-Engine-Windows-x64.zip", "Engine Windows x64")
+    eng_lin = badge_link("Engine tar.gz", "CA8A04", f"{base}/SHADE-Engine-Linux-x64.tar.gz", "Engine Linux x64")
+    eng_arm = badge_link("Engine ZIP", "1F2937", f"{base}/SHADE-Engine-macOS-ARM64.zip", "Engine macOS ARM64")
+    eng_int = badge_link("Engine ZIP", "4B5563", f"{base}/SHADE-Engine-macOS-Intel.zip", "Engine macOS Intel")
+
+    rows = [
+        "| Platform | App (~3 MB) | Engine (One-Time · Temporary) |",
+        "| :--- | :--- | :--- |",
+        f"| **Windows** (x64) | {win} | {eng_win} |",
+        f"| **Linux** (x64) | {linux} | {eng_lin} |",
+        f"| **macOS** (Apple Silicon) | {mac_arm} | {eng_arm} |",
+        f"| **macOS** (Intel) | {mac_intel} | {eng_int} |",
+        f"| **Source & Checksums** | {src} {sums} | Extract `engine/` next to `shade` once |",
+    ]
     return "\n".join(rows)
 
 
@@ -106,9 +124,10 @@ def render_release_notes(
     branch: str | None,
     commit: str | None,
     macos_ready: bool,
+    engines_ready: bool = False,
 ) -> str:
     bullet_block = "\n".join(highlights) if highlights else f"- **Maintenance:** Release {tag}."
-    table = render_download_table(repo, tag, macos_ready=macos_ready)
+    table = render_download_table(repo, tag, macos_ready=macos_ready, engines_ready=engines_ready)
 
     if prerelease:
         ref = branch or tag
@@ -163,6 +182,7 @@ def main() -> int:
     parser.add_argument("--branch", default=None)
     parser.add_argument("--commit", default=None)
     parser.add_argument("--macos-ready", action="store_true")
+    parser.add_argument("--engines-ready", action="store_true")
     parser.add_argument("--tag-annotation", default=None)
     parser.add_argument("--output", default=None)
     args = parser.parse_args()
@@ -184,6 +204,7 @@ def main() -> int:
         branch=args.branch,
         commit=args.commit,
         macos_ready=args.macos_ready,
+        engines_ready=args.engines_ready,
     )
 
     if args.output:

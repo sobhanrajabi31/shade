@@ -371,9 +371,33 @@ jobs:
           path: SHADE-Source.zip
           retention-days: 7
 
+  engine-assets:
+    name: Fetch & package Camoufox engines
+    needs: version
+    runs-on: ubuntu-latest
+    if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/feat/') || startsWith(github.ref, 'refs/heads/fix/') || startsWith(github.ref, 'refs/heads/hotfix/') || startsWith(github.ref, 'refs/heads/stage/'))) || github.event_name == 'workflow_dispatch'
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Fetch and repackage official Camoufox builds
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/fetch_camoufox_engines.py --out-dir engine-dist
+
+      - name: Upload engine archives
+        uses: actions/upload-artifact@v6
+        with:
+          name: SHADE-Engines
+          path: engine-dist/
+          retention-days: 1
+          if-no-files-found: error
+
   release:
     name: Tag & GitHub Release
-    needs: [version, build, source]
+    needs: [version, build, source, engine-assets]
     runs-on: ubuntu-latest
     if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/feat/') || startsWith(github.ref, 'refs/heads/fix/') || startsWith(github.ref, 'refs/heads/hotfix/') || startsWith(github.ref, 'refs/heads/stage/'))) || github.event_name == 'workflow_dispatch'
 
@@ -401,6 +425,12 @@ jobs:
           name: SHADE-Source
           path: artifacts/SHADE-Source
 
+      - name: Download Engine artifacts
+        uses: actions/download-artifact@v7
+        with:
+          name: SHADE-Engines
+          path: artifacts/SHADE-Engines
+
       - name: Prepare release assets and notes
         shell: bash
         env:
@@ -415,6 +445,7 @@ jobs:
           cp artifacts/SHADE-Windows-x64/SHADE-Windows-x64.zip release-assets/
           cp artifacts/SHADE-Linux-x64/SHADE-Linux-x64.tar.gz release-assets/
           cp artifacts/SHADE-Source/SHADE-Source.zip release-assets/
+          cp artifacts/SHADE-Engines/SHADE-Engine-* release-assets/
 
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
 
@@ -424,6 +455,7 @@ jobs:
             --version "$VERSION"
             --repo "$GITHUB_REPOSITORY"
             --changelog CHANGELOG.md
+            --engines-ready
             --output release_notes.md
             --tag-annotation tag_annotation.txt
           )
@@ -615,6 +647,9 @@ jobs:
             --macos-ready
             --output updated_notes.md
           )
+          if [ -f checksum-dir/SHADE-Engine-Windows-x64.zip ]; then
+            RENDER_ARGS+=(--engines-ready)
+          fi
           if [ "$PRERELEASE" = "true" ]; then
             RENDER_ARGS+=(--prerelease --branch "$BRANCH" --commit "$(git rev-parse --short HEAD)")
           fi

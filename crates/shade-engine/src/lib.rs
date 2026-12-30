@@ -39,21 +39,89 @@ fn classify_kind(path: &Path) -> EngineKind {
     }
 }
 
+/// Normalize a user-supplied start URL (prepends `https://` for bare domains).
+pub fn normalize_start_url(raw: Option<&str>) -> String {
+    let trimmed = raw.unwrap_or("").trim();
+    if trimmed.is_empty() {
+        return "about:blank".to_string();
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("about:")
+        || lower.starts_with("file://")
+        || lower.starts_with("view-source:")
+    {
+        trimmed.to_string()
+    } else {
+        format!("https://{trimmed}")
+    }
+}
+
+fn scan_dir_for_engine(base: &Path, out: &mut Vec<(EngineKind, PathBuf)>) {
+    const DIRECT_RELS: &[&str] = &[
+        "camoufox.exe",
+        "camoufox",
+        "camoufox/camoufox.exe",
+        "camoufox/camoufox",
+        "Camoufox.app/Contents/MacOS/camoufox",
+    ];
+    for rel in DIRECT_RELS {
+        out.push((EngineKind::Camoufox, base.join(rel)));
+    }
+
+    let engine_dir = base.join("engine");
+    const ENGINE_RELS: &[&str] = &[
+        "camoufox.exe",
+        "camoufox",
+        "camoufox/camoufox.exe",
+        "camoufox/camoufox",
+        "Camoufox.app/Contents/MacOS/camoufox",
+        "firefox.exe",
+        "firefox",
+    ];
+    for rel in ENGINE_RELS {
+        out.push((classify_kind(Path::new(rel)), engine_dir.join(rel)));
+    }
+
+    // Also scan immediate subdirectories (e.g., user chose "Extract to SHADE-Engine-Windows-x64\").
+    if let Ok(entries) = std::fs::read_dir(base) {
+        for entry in entries.flatten() {
+            let sub = entry.path();
+            if !sub.is_dir() {
+                continue;
+            }
+            for rel in [
+                "engine/camoufox.exe",
+                "engine/camoufox",
+                "engine/camoufox/camoufox.exe",
+                "engine/camoufox/camoufox",
+                "engine/Camoufox.app/Contents/MacOS/camoufox",
+                "camoufox.exe",
+                "camoufox",
+                "Camoufox.app/Contents/MacOS/camoufox",
+            ] {
+                out.push((EngineKind::Camoufox, sub.join(rel)));
+            }
+        }
+    }
+}
+
 fn candidate_paths() -> Vec<(EngineKind, PathBuf)> {
     let mut list = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let engine_dir = dir.join("engine");
-            for rel in [
-                "camoufox.exe",
-                "camoufox",
-                "camoufox/camoufox.exe",
-                "camoufox/camoufox",
-                "Camoufox.app/Contents/MacOS/camoufox",
-                "firefox.exe",
-                "firefox",
-            ] {
-                list.push((classify_kind(Path::new(rel)), engine_dir.join(rel)));
+            scan_dir_for_engine(dir, &mut list);
+            if let Some(parent) = dir.parent() {
+                for rel in [
+                    "engine/camoufox.exe",
+                    "engine/camoufox",
+                    "engine/Camoufox.app/Contents/MacOS/camoufox",
+                    "camoufox/camoufox.exe",
+                    "camoufox/camoufox",
+                ] {
+                    list.push((EngineKind::Camoufox, parent.join(rel)));
+                }
             }
         }
     }
@@ -85,6 +153,20 @@ fn candidate_paths() -> Vec<(EngineKind, PathBuf)> {
         ));
     }
 
+    // Search PATH: prefer Camoufox first, then Firefox.
+    if let Some(path_var) = std::env::var_os("PATH") {
+        let path_dirs: Vec<PathBuf> = std::env::split_paths(&path_var).collect();
+        for dir in &path_dirs {
+            list.push((EngineKind::Camoufox, dir.join("camoufox.exe")));
+            list.push((EngineKind::Camoufox, dir.join("camoufox")));
+        }
+        for dir in &path_dirs {
+            list.push((EngineKind::Firefox, dir.join("firefox.exe")));
+            list.push((EngineKind::Firefox, dir.join("firefox")));
+            list.push((EngineKind::Firefox, dir.join("firefox-esr")));
+        }
+    }
+
     // Standard system Firefox fallback paths.
     #[cfg(target_os = "windows")]
     {
@@ -109,6 +191,7 @@ fn candidate_paths() -> Vec<(EngineKind, PathBuf)> {
         list.push((EngineKind::Firefox, PathBuf::from("/usr/bin/firefox")));
         list.push((EngineKind::Firefox, PathBuf::from("/usr/bin/firefox-esr")));
         list.push((EngineKind::Firefox, PathBuf::from("/usr/local/bin/firefox")));
+        list.push((EngineKind::Firefox, PathBuf::from("/snap/bin/firefox")));
     }
     list
 }
@@ -179,11 +262,7 @@ impl RunningEngine {
             }
         }
 
-        if let Some(url) = spec.start_url.filter(|u| !u.trim().is_empty()) {
-            cmd.arg(url.trim());
-        } else {
-            cmd.arg("about:blank");
-        }
+        cmd.arg(normalize_start_url(spec.start_url));
 
         let child = cmd.spawn()?;
         Ok(Self {
@@ -237,5 +316,37 @@ mod tests {
     fn discover_engine_returns_none_for_missing_explicit_path() {
         let missing = Path::new("/nonexistent/shade-missing-engine-binary");
         assert!(discover_engine(Some(missing)).is_none());
+    }
+
+    #[test]
+    fn normalizes_bare_domains_and_keeps_explicit_schemes() {
+        assert_eq!(normalize_start_url(None), "about:blank");
+        assert_eq!(normalize_start_url(Some("   ")), "about:blank");
+        assert_eq!(normalize_start_url(Some("google.com")), "https://google.com");
+        assert_eq!(
+            normalize_start_url(Some("https://example.com")),
+            "https://example.com"
+        );
+        assert_eq!(normalize_start_url(Some("about:config")), "about:config");
+    }
+
+    #[test]
+    fn scan_dir_finds_nested_engine_folder() {
+        let root = std::env::temp_dir().join(format!("shade-engine-test-{}", std::process::id()));
+        let nested = root.join("SHADE-Engine-Windows-x64").join("engine");
+        let direct = root.join("engine");
+        let _ = std::fs::create_dir_all(&nested);
+        let _ = std::fs::create_dir_all(&direct);
+        let nested_bin = nested.join("camoufox.exe");
+        let direct_bin = direct.join("camoufox.exe");
+        let _ = std::fs::write(&nested_bin, b"");
+        let _ = std::fs::write(&direct_bin, b"");
+
+        let mut found = Vec::new();
+        scan_dir_for_engine(&root, &mut found);
+        assert!(found.iter().any(|(k, p)| *k == EngineKind::Camoufox && p == &direct_bin));
+        assert!(found.iter().any(|(k, p)| *k == EngineKind::Camoufox && p == &nested_bin));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
