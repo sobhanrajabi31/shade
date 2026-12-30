@@ -1,0 +1,332 @@
+name: Build S·H·A·D·E Engine
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "Target platform to build"
+        required: false
+        type: choice
+        default: linux-x64
+        options:
+          - linux-x64
+          - windows-x64
+          - macos-arm64
+          - all
+      esr_version:
+        description: "Optional Firefox ESR override (blank = engine/version.json)"
+        required: false
+        type: string
+        default: ""
+      publish_release:
+        description: "Publish built engine archives to engine-esr-<version> release"
+        required: false
+        type: boolean
+        default: true
+  schedule:
+    - cron: "0 3 1 * *"
+
+permissions:
+  contents: write
+
+jobs:
+  resolve:
+    name: Resolve Firefox ESR source
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      url: ${{ steps.meta.outputs.url }}
+      sha256: ${{ steps.meta.outputs.sha256 }}
+      tag: ${{ steps.meta.outputs.tag }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Resolve version and SHA-256
+        id: meta
+        shell: bash
+        env:
+          OVERRIDE: ${{ github.event.inputs.esr_version || '' }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, pathlib, urllib.request
+
+          override = os.environ.get("OVERRIDE", "").strip()
+          if override:
+              ver = override
+              url = f"https://archive.mozilla.org/pub/firefox/releases/{ver}/source/firefox-{ver}.source.tar.xz"
+              sums_url = f"https://archive.mozilla.org/pub/firefox/releases/{ver}/SHA256SUMS"
+              with urllib.request.urlopen(sums_url, timeout=30) as resp:
+                  sums = resp.read().decode("utf-8")
+              needle = f"source/firefox-{ver}.source.tar.xz"
+              sha = ""
+              for line in sums.splitlines():
+                  if line.endswith(needle):
+                      sha = line.split()[0].strip()
+                      break
+              if not sha:
+                  raise SystemExit(f"Could not find SHA-256 for {needle}")
+          else:
+              meta = json.loads(pathlib.Path("engine/version.json").read_text(encoding="utf-8"))
+              ver = meta["esr_version"]
+              url = meta["source_url"]
+              sha = meta["source_sha256"]
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"version={ver}\n")
+              fh.write(f"url={url}\n")
+              fh.write(f"sha256={sha}\n")
+              fh.write(f"tag=engine-esr-{ver}\n")
+          print(f"Resolved Firefox ESR {ver}")
+          PY
+
+  build-linux:
+    name: Build Linux x64 Engine
+    needs: resolve
+    if: github.event_name == 'schedule' || github.event.inputs.platform == 'linux-x64' || github.event.inputs.platform == 'all'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Free disk space
+        shell: bash
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          df -h
+
+      - name: Install build dependencies
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential python3 python3-pip zip unzip xz-utils patch curl lld clang \
+            libgtk-3-dev libdbus-glib-1-dev libxt-dev libasound2t64 libpulse-dev libxcb1-dev
+
+      - name: Install sccache
+        uses: mozilla-actions/sccache-action@v0.0.9
+
+      - name: Cache sccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/sccache
+          key: sccache-linux-${{ needs.resolve.outputs.version }}-${{ hashFiles('engine/mozconfig.*', 'engine/patches/**') }}
+          restore-keys: |
+            sccache-linux-${{ needs.resolve.outputs.version }}-
+            sccache-linux-
+
+      - name: Download, verify, patch, build & strip
+        shell: bash
+        env:
+          SRC_URL: ${{ needs.resolve.outputs.url }}
+          SRC_SHA256: ${{ needs.resolve.outputs.sha256 }}
+          SCCACHE_DIR: ~/.cache/sccache
+          MOZ_NOSPAM: "1"
+        run: |
+          set -euo pipefail
+          curl -fsSL -o firefox.source.tar.xz "$SRC_URL"
+          echo "${SRC_SHA256}  firefox.source.tar.xz" | sha256sum -c -
+
+          mkdir -p src
+          tar -xf firefox.source.tar.xz -C src --strip-components=1
+          rm -f firefox.source.tar.xz
+
+          python3 engine/scripts/apply_patches.py --source-dir src --patches-dir engine/patches
+          cp engine/mozconfig.common src/mozconfig.common
+          cp engine/mozconfig.linux-x64 src/.mozconfig
+
+          cd src
+          ./mach --no-interactive bootstrap --application-choice=browser --no-system-changes
+          ./mach build
+          ./mach package
+          cd ..
+
+          DIST_DIR="$(find src/obj-shade/dist -maxdepth 1 -type d -name 'shade-engine*' -o -name 'firefox*' | head -n1)"
+          if [ -z "$DIST_DIR" ] && [ -d src/obj-shade/dist/bin ]; then
+            DIST_DIR="src/obj-shade/dist/bin"
+          fi
+          mkdir -p engine-dist
+          python3 engine/scripts/strip_package.py \
+            --dist-dir "$DIST_DIR" \
+            --engine-config-dir engine \
+            --platform linux-x64 \
+            --out-file engine-dist/SHADE-Engine-Linux-x64.tar.gz
+
+      - name: Upload Linux engine
+        uses: actions/upload-artifact@v6
+        with:
+          name: SHADE-Engine-Linux-x64
+          path: engine-dist/SHADE-Engine-Linux-x64.tar.gz
+          retention-days: 7
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows x64 Engine
+    needs: resolve
+    if: github.event_name == 'schedule' || github.event.inputs.platform == 'windows-x64' || github.event.inputs.platform == 'all'
+    runs-on: windows-latest
+    timeout-minutes: 350
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install sccache
+        uses: mozilla-actions/sccache-action@v0.0.9
+
+      - name: Install MozillaBuild
+        shell: pwsh
+        run: choco install mozilla-build -y --no-progress
+
+      - name: Cache sccache
+        uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\Mozilla\sccache
+          key: sccache-windows-${{ needs.resolve.outputs.version }}-${{ hashFiles('engine/mozconfig.*', 'engine/patches/**') }}
+          restore-keys: |
+            sccache-windows-${{ needs.resolve.outputs.version }}-
+            sccache-windows-
+
+      - name: Download, verify, patch, build & strip
+        shell: pwsh
+        env:
+          SRC_URL: ${{ needs.resolve.outputs.url }}
+          SRC_SHA256: ${{ needs.resolve.outputs.sha256 }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          Invoke-WebRequest -Uri $env:SRC_URL -OutFile firefox.source.tar.xz
+          $actual = (Get-FileHash firefox.source.tar.xz -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $env:SRC_SHA256.ToLower()) {
+            throw "SHA-256 mismatch: expected $env:SRC_SHA256 got $actual"
+          }
+          New-Item -ItemType Directory -Force src | Out-Null
+          tar -xf firefox.source.tar.xz -C src --strip-components=1
+          Remove-Item -Force firefox.source.tar.xz
+
+          python engine/scripts/apply_patches.py --source-dir src --patches-dir engine/patches
+          Copy-Item engine/mozconfig.common src/mozconfig.common
+          Copy-Item engine/mozconfig.windows-x64 src/.mozconfig
+
+          & "C:\mozilla-build\msys2\usr\bin\bash.exe" -lc "cd '$((Get-Location).Path -replace '\\','/')/src' && ./mach --no-interactive bootstrap --application-choice=browser && ./mach build && ./mach package"
+          New-Item -ItemType Directory -Force engine-dist | Out-Null
+          python engine/scripts/strip_package.py --dist-dir src/obj-shade/dist/bin --engine-config-dir engine --platform windows-x64 --out-file engine-dist/SHADE-Engine-Windows-x64.zip
+
+      - name: Upload Windows engine
+        uses: actions/upload-artifact@v6
+        with:
+          name: SHADE-Engine-Windows-x64
+          path: engine-dist/SHADE-Engine-Windows-x64.zip
+          retention-days: 7
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS ARM64 Engine
+    needs: resolve
+    if: github.event_name == 'schedule' || github.event.inputs.platform == 'macos-arm64' || github.event.inputs.platform == 'all'
+    runs-on: macos-latest
+    timeout-minutes: 350
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install sccache
+        uses: mozilla-actions/sccache-action@v0.0.9
+
+      - name: Cache sccache
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/Mozilla.sccache
+          key: sccache-macos-${{ needs.resolve.outputs.version }}-${{ hashFiles('engine/mozconfig.*', 'engine/patches/**') }}
+          restore-keys: |
+            sccache-macos-${{ needs.resolve.outputs.version }}-
+            sccache-macos-
+
+      - name: Download, verify, patch, build & strip
+        shell: bash
+        env:
+          SRC_URL: ${{ needs.resolve.outputs.url }}
+          SRC_SHA256: ${{ needs.resolve.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          curl -fsSL -o firefox.source.tar.xz "$SRC_URL"
+          echo "${SRC_SHA256}  firefox.source.tar.xz" | shasum -a 256 -c -
+
+          mkdir -p src
+          tar -xf firefox.source.tar.xz -C src --strip-components=1
+          rm -f firefox.source.tar.xz
+
+          python3 engine/scripts/apply_patches.py --source-dir src --patches-dir engine/patches
+          cp engine/mozconfig.common src/mozconfig.common
+          cp engine/mozconfig.macos-arm64 src/.mozconfig
+
+          cd src
+          ./mach --no-interactive bootstrap --application-choice=browser
+          ./mach build
+          ./mach package
+          cd ..
+
+          mkdir -p engine-dist
+          python3 engine/scripts/strip_package.py \
+            --dist-dir src/obj-shade/dist \
+            --engine-config-dir engine \
+            --platform macos-arm64 \
+            --out-file engine-dist/SHADE-Engine-macOS-ARM64.zip
+
+      - name: Upload macOS engine
+        uses: actions/upload-artifact@v6
+        with:
+          name: SHADE-Engine-macOS-ARM64
+          path: engine-dist/SHADE-Engine-macOS-ARM64.zip
+          retention-days: 7
+          if-no-files-found: error
+
+  publish-engine:
+    name: Publish Engine Release
+    needs: [resolve, build-linux, build-windows, build-macos]
+    if: always() && (github.event_name == 'schedule' || github.event.inputs.publish_release != 'false') && (needs.build-linux.result == 'success' || needs.build-windows.result == 'success' || needs.build-macos.result == 'success')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download built engine artifacts
+        uses: actions/download-artifact@v7
+        with:
+          path: engine-assets
+
+      - name: Publish engine release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          ESR_VER: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          find engine-assets -type f \( -name 'SHADE-Engine-*.tar.gz' -o -name 'SHADE-Engine-*.zip' \) -exec cp {} out/ \;
+          (cd out && sha256sum * > SHA256SUMS.txt)
+
+          cat > notes.md <<EOF
+          ## 🚀 Highlights
+
+          - **Custom Stripped Firefox ESR (\`${ESR_VER}\`):** Built cleanly from official Mozilla source with SHA-256 verification.
+          - **Zero Bloat & Locked Defaults:** Telemetry, updater, crashreporter, Wi-Fi geolocation, EME, and speech removed; anti-leak \`policies.json\` and AutoConfig enabled.
+          - **One-Time Setup:** Extract \`engine/\` next to \`shade\` once — app updates stay ~3 MB.
+
+          ## 📦 Download
+
+          See attached \`SHADE-Engine-*\` archives and \`SHA256SUMS.txt\`.
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/* --clobber
+            gh release edit "$TAG" --notes-file notes.md
+          else
+            gh release create "$TAG" out/* \
+              --title "S·H·A·D·E Engine (${ESR_VER})" \
+              --notes-file notes.md \
+              --prerelease
+          fi
