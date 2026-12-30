@@ -107,9 +107,6 @@ jobs:
             build-essential python3 python3-pip zip unzip xz-utils patch curl lld clang \
             libgtk-3-dev libdbus-glib-1-dev libxt-dev libasound2t64 libpulse-dev libxcb1-dev
 
-      - name: Install sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
-
       - name: Cache sccache
         uses: actions/cache@v4
         with:
@@ -145,7 +142,7 @@ jobs:
           ./mach package
           cd ..
 
-          DIST_DIR="$(find src/obj-shade/dist -maxdepth 1 -type d -name 'shade-engine*' -o -name 'firefox*' | head -n1)"
+          DIST_DIR="$(find src/obj-shade/dist -maxdepth 1 -type d \( -name 'shade-engine*' -o -name 'firefox*' \) | head -n1)"
           if [ -z "$DIST_DIR" ] && [ -d src/obj-shade/dist/bin ]; then
             DIST_DIR="src/obj-shade/dist/bin"
           fi
@@ -175,12 +172,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
-      - name: Install sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
-
       - name: Install MozillaBuild
         shell: pwsh
-        run: choco install mozilla-build -y --no-progress
+        run: |
+          $ErrorActionPreference = "Stop"
+          Invoke-WebRequest -Uri "https://ftp.mozilla.org/pub/mozilla/libraries/win32/MozillaBuildSetup-Latest.exe" -OutFile MozillaBuildSetup.exe
+          Start-Process -FilePath .\MozillaBuildSetup.exe -ArgumentList "/S" -Wait
+          Remove-Item -Force MozillaBuildSetup.exe
+          if (-not (Test-Path "C:\mozilla-build\msys2\usr\bin\bash.exe")) {
+            throw "MozillaBuild install failed"
+          }
 
       - name: Cache sccache
         uses: actions/cache@v4
@@ -196,8 +197,11 @@ jobs:
         env:
           SRC_URL: ${{ needs.resolve.outputs.url }}
           SRC_SHA256: ${{ needs.resolve.outputs.sha256 }}
+          MOZILLABUILD: C:\mozilla-build
+          MOZ_NOSPAM: "1"
         run: |
           $ErrorActionPreference = "Stop"
+          $env:SCCACHE_DIR = "$env:LOCALAPPDATA\Mozilla\sccache"
           Invoke-WebRequest -Uri $env:SRC_URL -OutFile firefox.source.tar.xz
           $actual = (Get-FileHash firefox.source.tar.xz -Algorithm SHA256).Hash.ToLower()
           if ($actual -ne $env:SRC_SHA256.ToLower()) {
@@ -211,9 +215,18 @@ jobs:
           Copy-Item engine/mozconfig.common src/mozconfig.common
           Copy-Item engine/mozconfig.windows-x64 src/.mozconfig
 
-          & "C:\mozilla-build\msys2\usr\bin\bash.exe" -lc "cd '$((Get-Location).Path -replace '\\','/')/src' && ./mach --no-interactive bootstrap --application-choice=browser && ./mach build && ./mach package"
+          $posixSrc = "$((Get-Location).Path -replace '\\','/')/src"
+          & "C:\mozilla-build\msys2\usr\bin\bash.exe" -lc "export PATH=/c/mozilla-build/bin:/c/mozilla-build/python3:/c/mozilla-build/python3/Scripts:/c/mozilla-build/msys2/usr/bin:\$PATH && cd '$posixSrc' && ./mach --no-interactive bootstrap --application-choice=browser && ./mach build && ./mach package"
+
+          $distDir = if (Test-Path "src\obj-shade\dist\shade-engine") {
+            "src\obj-shade\dist\shade-engine"
+          } elseif (Test-Path "src\obj-shade\dist\firefox") {
+            "src\obj-shade\dist\firefox"
+          } else {
+            "src\obj-shade\dist\bin"
+          }
           New-Item -ItemType Directory -Force engine-dist | Out-Null
-          python engine/scripts/strip_package.py --dist-dir src/obj-shade/dist/bin --engine-config-dir engine --platform windows-x64 --out-file engine-dist/SHADE-Engine-Windows-x64.zip
+          python engine/scripts/strip_package.py --dist-dir $distDir --engine-config-dir engine --platform windows-x64 --out-file engine-dist/SHADE-Engine-Windows-x64.zip
 
       - name: Upload Windows engine
         uses: actions/upload-artifact@v6
@@ -234,9 +247,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
-      - name: Install sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
-
       - name: Cache sccache
         uses: actions/cache@v4
         with:
@@ -251,6 +261,8 @@ jobs:
         env:
           SRC_URL: ${{ needs.resolve.outputs.url }}
           SRC_SHA256: ${{ needs.resolve.outputs.sha256 }}
+          SCCACHE_DIR: ~/Library/Caches/Mozilla.sccache
+          MOZ_NOSPAM: "1"
         run: |
           set -euo pipefail
           curl -fsSL -o firefox.source.tar.xz "$SRC_URL"
@@ -270,9 +282,16 @@ jobs:
           ./mach package
           cd ..
 
+          if [ -d src/obj-shade/dist/shade-engine ]; then
+            DIST_DIR="src/obj-shade/dist/shade-engine"
+          elif [ -d src/obj-shade/dist/firefox ]; then
+            DIST_DIR="src/obj-shade/dist/firefox"
+          else
+            DIST_DIR="src/obj-shade/dist"
+          fi
           mkdir -p engine-dist
           python3 engine/scripts/strip_package.py \
-            --dist-dir src/obj-shade/dist \
+            --dist-dir "$DIST_DIR" \
             --engine-config-dir engine \
             --platform macos-arm64 \
             --out-file engine-dist/SHADE-Engine-macOS-ARM64.zip
