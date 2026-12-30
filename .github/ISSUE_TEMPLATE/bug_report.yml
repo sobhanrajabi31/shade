@@ -1,0 +1,73 @@
+name: Bug Report
+description: Report a crash, leak, unexpected behavior, or platform-specific issue in S·H·A·D·E.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - Windows 11 x64
+        - Windows 10 x64
+        - Linux x64 (X11)
+        - Linux x64 (Wayland)
+        - macOS (Apple Silicon / ARM64)
+        - macOS (Intel / x64)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component / Area
+      options:
+        - Local Gateway Proxy / Kill-Switch (shade-net)
+        - Encrypted DoH / DNS Leak (shade-net)
+        - Offline GeoIP / Auto-Sync (shade-geo)
+        - Interactive Console / CLI (shade-cli)
+        - Browser Engine / Fingerprint (Phase 2+)
+        - Packaging / CI / Release
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Run `shade --version` to get the exact version and commit hash.
+      placeholder: e.g. v0.1.1-test (010a770)
+    validations:
+      required: true
+
+  - type: input
+    id: network_setup
+    attributes:
+      label: VPN / Network Setup
+      placeholder: e.g. System VPN Tunnel (TUN / WireGuard / V2Ray) or Upstream Proxy
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Run S·H·A·D·E
+        2. Select option ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs. Actual Behavior
+      placeholder: Describe what you expected to happen and what actually happened.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or Screenshots
+      description: Redact any real IPs, hostnames, or proxy credentials before pasting.

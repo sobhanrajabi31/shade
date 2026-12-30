@@ -72,10 +72,13 @@ No packet leaves the engine until `shade-core` verifies egress IP, resolves offl
 ```text
 shade/
 ├── .agents/skills/               # concise-release-docs, frontend-design
-├── .github/workflows/
-│   ├── build.yml                 # Cross-platform build, GeoIP asset, release pipeline
-│   ├── build-macos-attach.yml    # Manual macOS build & attach fallback
-│   └── sync-release-notes.yml    # CHANGELOG.md -> Release Notes & README sync
+├── .github/
+│   ├── ISSUE_TEMPLATE/           # bug_report.yml, feature_request.yml, config.yml
+│   └── workflows/
+│       ├── build.yml             # Cross-platform build, GeoIP asset, release pipeline
+│       ├── build-macos-attach.yml # Manual macOS build & attach fallback
+│       ├── pages.yml             # GitHub Pages build & deploy
+│       └── sync-release-notes.yml # CHANGELOG.md -> Release Notes & README sync
 ├── crates/
 │   ├── shade-core/               # Core types and version formatting
 │   ├── shade-geo/                # MMDB v2 reader, tz_locale, SHA-256, auto-sync
@@ -85,10 +88,16 @@ shade/
 │   ├── ARCHITECTURE.md
 │   └── ROADMAP.md
 ├── scripts/
+│   ├── build_pages.py            # Zero-dep GitHub Pages builder
 │   └── render_release_notes.py   # Two-Audience Release notes & tag generator
+├── site/
+│   └── index.html                # Minimal GitHub Pages placeholder
 ├── CHANGELOG.md
+├── CODE_OF_CONDUCT.md
+├── CONTRIBUTING.md
 ├── README.md
-└── README.fa.md
+├── README.fa.md
+└── SECURITY.md
 ```
 
 ## CI/CD Split

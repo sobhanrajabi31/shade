@@ -31,6 +31,7 @@ dist/
 package/
 artifacts/
 release-assets/
+_site/
 
 # Python QA / MCP tooling
 .venv/
