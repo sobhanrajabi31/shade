@@ -58,7 +58,7 @@ impl VpnWatchdog {
             let (lock, cvar) = &*stop_bg;
 
             loop {
-                let mut stopped = match lock.lock() {
+                let stopped = match lock.lock() {
                     Ok(g) => g,
                     Err(_) => break,
                 };

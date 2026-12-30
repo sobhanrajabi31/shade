@@ -170,20 +170,23 @@ fn handle_client(
         return Err(NetError::Protocol("invalid request SOCKS version".to_string()));
     }
 
-    // Reject BIND (0x02) and UDP ASSOCIATE (0x03) to block non-TCP leaks.
+    let target = read_target(&mut client, req_head[3])?;
+
+    // Reject BIND (0x02) and UDP ASSOCIATE (0x03) after draining the request so
+    // Winsock sends a graceful FIN instead of TCP RST (10054).
     if req_head[1] != 0x01 {
         let _ = send_reply(&mut client, 0x07);
+        let _ = client.shutdown(Shutdown::Write);
         return Err(NetError::PolicyDenied(format!(
             "SOCKS5 command {} rejected (CONNECT only)",
             req_head[1]
         )));
     }
 
-    let target = read_target(&mut client, req_head[3])?;
-
     // Check Kill-Switch before touching the network.
     if !kill_switch.is_open() {
         let _ = send_reply(&mut client, 0x02);
+        let _ = client.shutdown(Shutdown::Write);
         return Err(NetError::KillSwitchBlocked("gateway closed".to_string()));
     }
 
@@ -198,10 +201,12 @@ fn handle_client(
         Ok(s) => s,
         Err(NetError::PolicyDenied(msg)) => {
             let _ = send_reply(&mut client, 0x02);
+            let _ = client.shutdown(Shutdown::Write);
             return Err(NetError::PolicyDenied(msg));
         }
         Err(err) => {
             let _ = send_reply(&mut client, 0x05);
+            let _ = client.shutdown(Shutdown::Write);
             return Err(err);
         }
     };
