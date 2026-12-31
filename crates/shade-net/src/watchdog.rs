@@ -96,6 +96,12 @@ pub struct WatchdogTrigger {
     signal: Arc<(Mutex<WakeState>, Condvar)>,
 }
 
+impl std::fmt::Debug for WatchdogTrigger {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WatchdogTrigger { .. }")
+    }
+}
+
 impl WatchdogTrigger {
     pub fn notify_network_change(&self, reason: impl Into<String>) {
         let (lock, cvar) = &*self.signal;
