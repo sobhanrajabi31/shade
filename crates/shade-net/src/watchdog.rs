@@ -122,6 +122,7 @@ impl WatchdogTrigger {
         }
     }
 
+    #[cfg(target_os = "windows")]
     fn is_stopped(&self) -> bool {
         let (lock, _) = &*self.signal;
         lock.lock().map(|g| g.stopped).unwrap_or(true)

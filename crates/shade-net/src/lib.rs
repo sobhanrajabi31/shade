@@ -296,24 +296,32 @@ mod tests {
         handle.stop();
     }
 
+    struct StickyProbe {
+        current_ip: Mutex<Ipv4Addr>,
+    }
+
+    impl EgressProbe for StickyProbe {
+        fn probe_ipv4(&self) -> Result<Ipv4Addr, NetError> {
+            Ok(*self.current_ip.lock().unwrap())
+        }
+        fn probe_ipv6(&self, _ipv4: Ipv4Addr) -> Result<Ipv6Status, NetError> {
+            Ok(Ipv6Status::None)
+        }
+    }
+
     #[test]
     fn watchdog_soft_freezes_and_auto_recovers_on_strict_ip() {
         let base_ip = Ipv4Addr::new(185, 10, 20, 30);
-        let probe = Arc::new(MockProbe {
-            results: Mutex::new(VecDeque::from([
-                Ok(base_ip),
-                Ok(Ipv4Addr::new(203, 0, 113, 99)),
-                Ok(base_ip),
-            ])),
-            v6: Ipv6Status::None,
+        let probe = Arc::new(StickyProbe {
+            current_ip: Mutex::new(base_ip),
         });
         let ks = KillSwitch::new_armed();
         let (_baseline, handle) = VpnWatchdog::start(
-            probe,
+            probe.clone(),
             ks.clone(),
             WatchdogConfig {
-                interval: Duration::from_millis(25),
-                recovery_interval: Duration::from_millis(25),
+                interval: Duration::from_secs(60),
+                recovery_interval: Duration::from_secs(60),
                 max_consecutive_failures: 2,
                 fail_on_ipv6_leak: true,
                 recovery_policy: RecoveryPolicy::StrictIp,
@@ -322,50 +330,47 @@ mod tests {
         )
         .unwrap();
         assert!(ks.is_open());
-        thread::sleep(Duration::from_millis(180));
+
+        *probe.current_ip.lock().unwrap() = Ipv4Addr::new(203, 0, 113, 99);
+        handle.trigger().notify_upstream_failure();
+        thread::sleep(Duration::from_millis(60));
+        assert!(!ks.is_open(), "StrictIp must freeze when IP drifts");
+
+        *probe.current_ip.lock().unwrap() = base_ip;
+        handle.trigger().notify_upstream_failure();
+        thread::sleep(Duration::from_millis(60));
         assert!(ks.is_open(), "StrictIp must reopen when baseline IP returns");
         handle.stop();
     }
 
-    struct MockCountryProbe {
-        results: Mutex<VecDeque<(Ipv4Addr, &'static str)>>,
+    struct StickyCountryProbe {
+        current: Mutex<(Ipv4Addr, &'static str)>,
     }
 
-    impl EgressProbe for MockCountryProbe {
+    impl EgressProbe for StickyCountryProbe {
         fn probe_ipv4(&self) -> Result<Ipv4Addr, NetError> {
-            self.results
-                .lock()
-                .unwrap()
-                .front()
-                .map(|(ip, _)| *ip)
-                .ok_or_else(|| NetError::Probe("empty".to_string()))
+            Ok(self.current.lock().unwrap().0)
         }
         fn probe_ipv6(&self, _ipv4: Ipv4Addr) -> Result<Ipv6Status, NetError> {
             Ok(Ipv6Status::None)
         }
         fn lookup_country(&self, _ipv4: Ipv4Addr) -> Result<String, NetError> {
-            let mut g = self.results.lock().unwrap();
-            let cc = g.pop_front().map(|(_, c)| c).unwrap_or("IR");
-            Ok(cc.to_string())
+            Ok(self.current.lock().unwrap().1.to_string())
         }
     }
 
     #[test]
     fn watchdog_blocklist_blocks_blacklisted_country_and_allows_safe_country() {
-        let probe = Arc::new(MockCountryProbe {
-            results: Mutex::new(VecDeque::from([
-                (Ipv4Addr::new(185, 10, 20, 30), "DE"),
-                (Ipv4Addr::new(5, 10, 20, 30), "IR"),
-                (Ipv4Addr::new(195, 10, 20, 30), "NL"),
-            ])),
+        let probe = Arc::new(StickyCountryProbe {
+            current: Mutex::new((Ipv4Addr::new(185, 10, 20, 30), "DE")),
         });
         let ks = KillSwitch::new_armed();
         let (_baseline, handle) = VpnWatchdog::start(
-            probe,
+            probe.clone(),
             ks.clone(),
             WatchdogConfig {
-                interval: Duration::from_millis(25),
-                recovery_interval: Duration::from_millis(25),
+                interval: Duration::from_secs(60),
+                recovery_interval: Duration::from_secs(60),
                 max_consecutive_failures: 2,
                 fail_on_ipv6_leak: true,
                 recovery_policy: RecoveryPolicy::from_blocklist(vec!["ir".to_string()]),
@@ -374,8 +379,16 @@ mod tests {
         )
         .unwrap();
         assert!(ks.is_open());
-        thread::sleep(Duration::from_millis(160));
-        assert!(ks.is_open());
+
+        *probe.current.lock().unwrap() = (Ipv4Addr::new(5, 10, 20, 30), "IR");
+        handle.trigger().notify_upstream_failure();
+        thread::sleep(Duration::from_millis(60));
+        assert!(!ks.is_open(), "Blocklist must freeze on IR");
+
+        *probe.current.lock().unwrap() = (Ipv4Addr::new(195, 10, 20, 30), "NL");
+        handle.trigger().notify_upstream_failure();
+        thread::sleep(Duration::from_millis(60));
+        assert!(ks.is_open(), "Blocklist must reopen on safe country NL");
         assert_eq!(handle.current_country().as_deref(), Some("NL"));
         handle.stop();
     }
