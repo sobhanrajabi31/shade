@@ -232,6 +232,7 @@ jobs:
           SRC_URL: ${{ needs.resolve.outputs.url }}
           SRC_SHA256: ${{ needs.resolve.outputs.sha256 }}
           MSYS2_PATH_TYPE: inherit
+          CHERE_INVOKING: "1"
           MACH_HIDE_DEV_DRIVE_SUGGESTION: "1"
           MOZILLABUILD: C:\mozilla-build
           MOZ_NOSPAM: "1"
@@ -277,8 +278,10 @@ jobs:
           ./mach build
           ./mach package
           '@ -replace "`r`n", "`n"
-          [System.IO.File]::WriteAllText("$((Get-Location).Path)\run_mach.sh", $machScript, [System.Text.UTF8Encoding]::new($false))
-          & "C:\mozilla-build\msys2\usr\bin\bash.exe" -l run_mach.sh
+          $scriptWin = "$((Get-Location).Path)\run_mach.sh"
+          [System.IO.File]::WriteAllText($scriptWin, $machScript, [System.Text.UTF8Encoding]::new($false))
+          $scriptPosix = $scriptWin -replace '\\', '/'
+          & "C:\mozilla-build\msys2\usr\bin\bash.exe" -l "$scriptPosix"
           if ($LASTEXITCODE -ne 0) {
             throw "MozillaBuild mach failed with exit code $LASTEXITCODE"
           }
@@ -342,7 +345,10 @@ jobs:
           export SCCACHE_DIR="$HOME/Library/Caches/Mozilla.sccache"
           mkdir -p "$SCCACHE_DIR"
           export PATH="$HOME/.cargo/bin:$HOME/.mozbuild/sccache:$PATH"
-          which rustup rustc cargo rustfmt || true
+          export RUSTC="$(rustup which rustc)"
+          export CARGO="$(rustup which cargo)"
+          export RUSTFMT="$(rustup which rustfmt)"
+          echo "RUSTC=$RUSTC CARGO=$CARGO RUSTFMT=$RUSTFMT"
           curl -fsSL -o firefox.source.tar.xz "$SRC_URL"
           echo "${SRC_SHA256}  firefox.source.tar.xz" | shasum -a 256 -c -
 
@@ -398,6 +404,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.resolve.outputs.tag }}
           ESR_VER: ${{ needs.resolve.outputs.version }}
         run: |
@@ -423,6 +430,7 @@ jobs:
             gh release edit "$TAG" --notes-file notes.md
           else
             gh release create "$TAG" out/* \
+              --target "${{ github.sha }}" \
               --title "S·H·A·D·E Engine (${ESR_VER})" \
               --notes-file notes.md \
               --prerelease
