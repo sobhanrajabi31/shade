@@ -9,7 +9,12 @@ use shade_geo::OnlineGeoClient;
 use crate::error::NetError;
 use crate::policy::DestinationPolicy;
 
-const IPV4_ENDPOINTS: &[&str] = &["https://api4.ipify.org", "https://ipv4.icanhazip.com"];
+const IPV4_ENDPOINTS: &[&str] = &[
+    "https://api.ip.sb/ip",
+    "https://api4.ipify.org",
+    "https://ipv4.icanhazip.com",
+    "https://ifconfig.me/ip",
+];
 const IPV6_ENDPOINTS: &[&str] = &["https://api6.ipify.org"];
 
 /// Result of comparing observed IPv6 egress against the IPv4 tunnel region.
@@ -57,6 +62,9 @@ pub fn classify_ipv6(v4_geo: &GeoProfile, v6: Ipv6Addr, v6_geo: &GeoProfile) -> 
 pub trait EgressProbe: Send + Sync {
     fn probe_ipv4(&self) -> Result<Ipv4Addr, NetError>;
     fn probe_ipv6(&self, ipv4: Ipv4Addr) -> Result<Ipv6Status, NetError>;
+    fn lookup_country(&self, _ipv4: Ipv4Addr) -> Result<String, NetError> {
+        Err(NetError::Probe("country lookup unavailable".to_string()))
+    }
 }
 
 /// Production HTTPS egress probe with strict timeouts, zero redirects, and region checks.
@@ -154,6 +162,13 @@ impl EgressProbe for HttpsEgressProbe {
         };
 
         Ok(classify_ipv6(&v4_geo, v6, &v6_geo))
+    }
+
+    fn lookup_country(&self, ipv4: Ipv4Addr) -> Result<String, NetError> {
+        self.geo
+            .lookup_ip(IpAddr::V4(ipv4))
+            .map(|g| g.country_code.to_ascii_uppercase())
+            .map_err(|err| NetError::Probe(format!("country lookup failed: {err}")))
     }
 }
 

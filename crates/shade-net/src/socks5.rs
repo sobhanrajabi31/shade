@@ -14,6 +14,7 @@ use crate::error::NetError;
 use crate::killswitch::KillSwitch;
 use crate::policy::DestinationPolicy;
 use crate::upstream::{connect_target, SocksTarget};
+use crate::watchdog::WatchdogTrigger;
 
 /// Optional RFC 1929 username/password authentication for the local gateway.
 #[derive(Debug, Clone)]
@@ -32,6 +33,8 @@ pub struct GatewayConfig {
     pub resolver: Arc<dyn DnsResolver>,
     pub auth: Option<GatewayAuth>,
     pub connect_timeout: Duration,
+    /// Optional watchdog trigger woken immediately on upstream proxy failures.
+    pub on_upstream_error: Option<WatchdogTrigger>,
 }
 
 impl Default for GatewayConfig {
@@ -43,6 +46,7 @@ impl Default for GatewayConfig {
             resolver: Arc::new(DohResolver::default_tunnel(Duration::from_secs(5))),
             auth: None,
             connect_timeout: Duration::from_secs(10),
+            on_upstream_error: None,
         }
     }
 }
@@ -205,6 +209,11 @@ fn handle_client(
             return Err(NetError::PolicyDenied(msg));
         }
         Err(err) => {
+            if matches!(err, NetError::Upstream(_)) {
+                if let Some(trigger) = &config.on_upstream_error {
+                    trigger.notify_upstream_failure();
+                }
+            }
             let _ = send_reply(&mut client, 0x05);
             let _ = client.shutdown(Shutdown::Write);
             return Err(err);

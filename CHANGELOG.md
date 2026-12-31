@@ -9,7 +9,8 @@ All notable changes to S·H·A·D·E follow [Semantic Versioning](https://semver
 - **Ghost Browser Launch (`shade launch`):** Launches Camoufox or Firefox inside a fresh zero-trace profile matched automatically to your VPN IP, timezone, language, and location.
 - **Zero-Trace Profile Burn:** Stores session state in RAM (`/dev/shm` on Linux when available) or temp space, wipes sensitive files on exit, and cleans up leftover sessions on startup.
 - **Minimal Dark Ghost UI & Native FPP:** Hides the Firefox Welcome/Terms modal, applies a minimal dark `S·H·A·D·E · GHOST` chrome, and enables Gecko C++ Fingerprinting Protection while keeping your IP-matched timezone.
-- **Live Kill-Switch Termination:** Closes the browser immediately and burns the profile if your VPN drops or changes IP while browsing.
+- **Soft-Freeze Kill-Switch & Recovery Modes:** Freezes traffic without closing your browser tabs when the VPN drops, then auto-resumes when the same IP returns (`StrictIp`) or any non-blocked country connects (`--block-countries IR`). Use `--kill-on-trip` for immediate browser termination.
+- **Event-Driven Hybrid Watchdog:** Reacts instantly to Windows System Proxy changes and gateway upstream errors with calm 30s multi-endpoint background checks (no 5s ping spam).
 - **Anti-Leak Browser Defaults:** Locks browser traffic to the local SOCKS5 gateway while disabling WebRTC (or proxy-only), HTTP/3, IPv6, OS location, telemetry, and disk cache.
 
 ### Technical Changes
@@ -19,7 +20,7 @@ All notable changes to S·H·A·D·E follow [Semantic Versioning](https://semver
 - **Engine launcher (`crates/shade-engine/`):** Add `discover_engine` (`--engine` -> `SHADE_ENGINE_PATH` -> `<exe_dir>/engine/` -> Camoufox cache -> system Firefox) and `RunningEngine::{spawn, try_exited, terminate}` injecting `TZ`, `MOZ_CRASHREPORTER_DISABLE=1`, `SHADE_SESSION_ID`, and `CAMOU_CONFIG_*` chunks with reap-on-`Drop`.
 - **CLI integration (`crates/shade-cli/`):** Add `cleanup_stale_sessions()` on startup, `shade launch [--url] [--proxy] [--direct-tunnel] [--engine] [--webrtc off|proxy] [--allow-ipv6-leak]`, live `Browser Engine` posture indicator, and interactive menu `[1] Launch Ghost Browser`.
 - **Engine discovery & URL normalization (`crates/shade-engine/src/lib.rs`):** Add `EngineKind::ShadeEngine` (highest priority) alongside `Camoufox`/`Firefox`, adjacent/nested/parent/`PATH` and portable `core/firefox.exe` / `firefox/firefox*` discovery, `SHADE_CONFIG_PATH` injection, Windows `-wait-for-browser` + Win32 Job Object process-tree tracking/termination, and bare-domain URL normalization (`google.com` -> `https://google.com`).
-- **Ghost UI & Firefox ESR hardening (`crates/shade-ephemeral/src/{prefs,chrome,lib}.rs`):** Suppress `termsofuse` / `dataSubmissionPolicy` welcome modals, enable Gecko C++ FPP (`+AllTargets,-JSDateTimeUTC,-CSSPrefersColorScheme`), and inject minimal dark `chrome/userChrome.css` + `chrome/userContent.css` (zero-wiped on `burn()`).
+- **Hybrid watchdog & Soft-Freeze (`crates/shade-net/src/{probe,watchdog,socks5,lib}.rs`, `crates/shade-cli/src/main.rs`):** Add `RecoveryPolicy` (`StrictIp` / `Blocklist`), `WatchdogTrigger`, Win32 `RegNotifyChangeKeyValue` proxy watcher, passive `on_upstream_error` gateway wakeup, 30s calm interval + 4s recovery interval, multi-endpoint IPv4 fallback (`api.ip.sb`, `api4.ipify.org`, `ipv4.icanhazip.com`, `ifconfig.me`), `--block-countries <CSV>`, and `--kill-on-trip`.
 
 ## [0.1.1] - 2026-12-30
 

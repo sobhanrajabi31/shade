@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use shade_core::{format_version, NetworkMode, SessionConfig};
+use shade_core::{format_version, KillSwitchState, NetworkMode, SessionConfig};
 use shade_engine::{discover_engine, LaunchSpec, RunningEngine};
 use shade_ephemeral::{cleanup_stale_sessions, EphemeralProfile};
 use shade_geo::OnlineGeoClient;
@@ -14,7 +14,7 @@ use shade_identity::{generate_session_seed, synthesize_persona, OsFamily, WebRtc
 use shade_net::{
     is_same_loopback_port, resolve_network_mode, DestinationPolicy, DnsResolver, DohResolver,
     EgressProbe, GatewayConfig, GatewayServer, HttpsEgressProbe, Ipv6Status, KillSwitch,
-    SystemResolver, VpnWatchdog, WatchdogConfig,
+    NetworkSource, RecoveryPolicy, SystemResolver, VpnWatchdog, WatchdogConfig,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -30,6 +30,9 @@ enum CliAction {
         engine: Option<PathBuf>,
         webrtc: WebRtcMode,
         allow_ipv6_leak: bool,
+        interval_secs: u64,
+        recovery_policy: RecoveryPolicy,
+        kill_on_trip: bool,
     },
     Probe {
         proxy: Option<String>,
@@ -48,6 +51,7 @@ enum CliAction {
         allow_ipv6_leak: bool,
         doh_url: Option<String>,
         system_dns: bool,
+        recovery_policy: RecoveryPolicy,
     },
 }
 
@@ -66,6 +70,9 @@ fn parse_args(args: &[String]) -> Result<CliAction, String> {
             let mut engine = None;
             let mut webrtc = WebRtcMode::Off;
             let mut allow_ipv6_leak = false;
+            let mut interval_secs = 30u64;
+            let mut recovery_policy = RecoveryPolicy::StrictIp;
+            let mut kill_on_trip = false;
             let mut i = 1;
             while i < args.len() {
                 match args[i].as_str() {
@@ -108,6 +115,25 @@ fn parse_args(args: &[String]) -> Result<CliAction, String> {
                             }
                         };
                     }
+                    "--interval" => {
+                        i += 1;
+                        let val = args
+                            .get(i)
+                            .ok_or_else(|| "Missing value for --interval".to_string())?;
+                        interval_secs = val
+                            .parse::<u64>()
+                            .map_err(|_| format!("Invalid interval: {val}"))?;
+                    }
+                    "--block-countries" => {
+                        i += 1;
+                        let csv = args
+                            .get(i)
+                            .ok_or_else(|| "Missing value for --block-countries".to_string())?;
+                        recovery_policy = RecoveryPolicy::from_blocklist(
+                            csv.split(',').map(|s| s.to_string()).collect(),
+                        );
+                    }
+                    "--kill-on-trip" => kill_on_trip = true,
                     "--allow-ipv6-leak" => allow_ipv6_leak = true,
                     other => return Err(format!("Unknown launch option: {other}")),
                 }
@@ -120,6 +146,9 @@ fn parse_args(args: &[String]) -> Result<CliAction, String> {
                 engine,
                 webrtc,
                 allow_ipv6_leak,
+                interval_secs: interval_secs.max(5),
+                recovery_policy,
+                kill_on_trip,
             })
         }
         "probe" => {
@@ -181,10 +210,11 @@ fn parse_args(args: &[String]) -> Result<CliAction, String> {
             let mut port = 0u16;
             let mut proxy = None;
             let mut direct_tunnel = false;
-            let mut interval_secs = 5u64;
+            let mut interval_secs = 30u64;
             let mut allow_ipv6_leak = false;
             let mut doh_url = None;
             let mut system_dns = false;
+            let mut recovery_policy = RecoveryPolicy::StrictIp;
             let mut i = 1;
             while i < args.len() {
                 match args[i].as_str() {
@@ -223,6 +253,15 @@ fn parse_args(args: &[String]) -> Result<CliAction, String> {
                                 .ok_or_else(|| "Missing value for --doh-url".to_string())?,
                         );
                     }
+                    "--block-countries" => {
+                        i += 1;
+                        let csv = args
+                            .get(i)
+                            .ok_or_else(|| "Missing value for --block-countries".to_string())?;
+                        recovery_policy = RecoveryPolicy::from_blocklist(
+                            csv.split(',').map(|s| s.to_string()).collect(),
+                        );
+                    }
                     "--system-dns" => system_dns = true,
                     "--allow-ipv6-leak" => allow_ipv6_leak = true,
                     other => return Err(format!("Unknown gateway option: {other}")),
@@ -233,10 +272,11 @@ fn parse_args(args: &[String]) -> Result<CliAction, String> {
                 port,
                 proxy,
                 direct_tunnel,
-                interval_secs: interval_secs.max(1),
+                interval_secs: interval_secs.max(5),
                 allow_ipv6_leak,
                 doh_url,
                 system_dns,
+                recovery_policy,
             })
         }
         other => Err(format!("Unknown argument: {other}")),
@@ -333,6 +373,9 @@ fn run_launch(
     engine_path: Option<PathBuf>,
     webrtc: WebRtcMode,
     allow_ipv6_leak: bool,
+    interval_secs: u64,
+    recovery_policy: RecoveryPolicy,
+    kill_on_trip: bool,
 ) -> i32 {
     let Some(engine) = discover_engine(engine_path.as_deref()) else {
         ui::print_fail(
@@ -342,10 +385,22 @@ fn run_launch(
         return 1;
     };
     let resolved = resolve_network_mode(proxy, direct_tunnel);
+    let watch_system_proxy = match (&resolved.source, &resolved.mode) {
+        (NetworkSource::AutoSystemProxy, NetworkMode::UpstreamProxy(url)) => Some(url.clone()),
+        _ => None,
+    };
     ui::print_ok("engine:", &format!("{} ({})", engine.kind.label(), engine.path.display()));
     ui::print_ok("network_mode:", &resolved.display_label());
+    ui::print_ok(
+        "ks_policy:",
+        &format!(
+            "{} · {}",
+            recovery_policy.display_label(),
+            if kill_on_trip { "Hard-Kill" } else { "Soft-Freeze" }
+        ),
+    );
 
-    let probe = match HttpsEgressProbe::new(&resolved.mode, Duration::from_secs(5)) {
+    let probe = match HttpsEgressProbe::new(&resolved.mode, Duration::from_secs(6)) {
         Ok(p) => Arc::new(p),
         Err(err) => {
             ui::print_fail("probe:", &err.to_string());
@@ -357,9 +412,12 @@ fn run_launch(
         probe,
         ks.clone(),
         WatchdogConfig {
-            interval: Duration::from_secs(5),
-            max_consecutive_failures: 2,
+            interval: Duration::from_secs(interval_secs),
+            recovery_interval: Duration::from_secs(4),
+            max_consecutive_failures: 3,
             fail_on_ipv6_leak: !allow_ipv6_leak,
+            recovery_policy,
+            watch_system_proxy,
         },
     ) {
         Ok(res) => res,
@@ -371,7 +429,7 @@ fn run_launch(
     ui::print_ok("egress_ipv4:", &baseline.ipv4.to_string());
     print_ipv6_status(&baseline.ipv6_status);
 
-    let geo_client = match OnlineGeoClient::new(&resolved.mode, Duration::from_secs(5)) {
+    let geo_client = match OnlineGeoClient::new(&resolved.mode, Duration::from_secs(6)) {
         Ok(c) => c,
         Err(err) => {
             ui::print_fail("geoip:", &err.to_string());
@@ -399,6 +457,7 @@ fn run_launch(
             resolver,
             auth: None,
             connect_timeout: Duration::from_secs(10),
+            on_upstream_error: Some(watchdog.trigger()),
         },
         ks.clone(),
     ) {
@@ -448,13 +507,40 @@ fn run_launch(
 
     ui::print_ok("status:", "Ghost Browser running (zero-trace · Kill-Switch active)");
     let mut exit_code = 0;
+    let mut was_open = true;
+    let mut last_country = geo.country_code.clone();
     loop {
-        if !ks.is_open() {
-            ui::print_fail("kill_switch:", &format!("tripped ({:?}) — terminating browser", ks.state()));
-            running.terminate();
-            exit_code = 3;
-            break;
+        let open_now = ks.is_open();
+        if was_open && !open_now {
+            let reason = match ks.state() {
+                KillSwitchState::Tripped { reason } => reason,
+                other => format!("{other:?}"),
+            };
+            if kill_on_trip {
+                ui::print_fail("kill_switch:", &format!("{reason} — terminating browser"));
+                running.terminate();
+                exit_code = 3;
+                break;
+            }
+            ui::print_fail(
+                "kill_switch:",
+                &format!("FROZEN ({reason}) — browser kept open, waiting for recovery..."),
+            );
+            was_open = false;
+        } else if !was_open && open_now {
+            ui::print_ok("kill_switch:", "RECOVERED — traffic resumed");
+            was_open = true;
+            if let Some(cc) = watchdog.current_country() {
+                if !cc.eq_ignore_ascii_case(&last_country) {
+                    ui::print_warn(
+                        "country:",
+                        &format!("active IP moved to {cc} (browser TZ/locale still matches {last_country})"),
+                    );
+                    last_country = cc;
+                }
+            }
         }
+
         match running.try_exited() {
             Ok(Some(_)) => {
                 ui::print_ok("session:", "browser closed — burning ephemeral profile");
@@ -510,8 +596,13 @@ fn run_gateway(
     allow_ipv6_leak: bool,
     doh_url: Option<String>,
     system_dns: bool,
+    recovery_policy: RecoveryPolicy,
 ) -> i32 {
     let resolved = resolve_network_mode(proxy, direct_tunnel);
+    let watch_system_proxy = match (&resolved.source, &resolved.mode) {
+        (NetworkSource::AutoSystemProxy, NetworkMode::UpstreamProxy(url)) => Some(url.clone()),
+        _ => None,
+    };
     if let NetworkMode::UpstreamProxy(url) = &resolved.mode {
         if port != 0 && is_same_loopback_port(url, port) {
             ui::print_fail(
@@ -542,7 +633,7 @@ fn run_gateway(
     } else {
         "DoH (encrypted, zero OS DNS, zero ECS)"
     };
-    let probe = match HttpsEgressProbe::new(&resolved.mode, Duration::from_secs(5)) {
+    let probe = match HttpsEgressProbe::new(&resolved.mode, Duration::from_secs(6)) {
         Ok(p) => Arc::new(p),
         Err(err) => {
             ui::print_fail("probe:", &err.to_string());
@@ -555,8 +646,11 @@ fn run_gateway(
         ks.clone(),
         WatchdogConfig {
             interval: Duration::from_secs(interval_secs),
-            max_consecutive_failures: 2,
+            recovery_interval: Duration::from_secs(4),
+            max_consecutive_failures: 3,
             fail_on_ipv6_leak: !allow_ipv6_leak,
+            recovery_policy: recovery_policy.clone(),
+            watch_system_proxy,
         },
     ) {
         Ok(res) => res,
@@ -573,12 +667,14 @@ fn run_gateway(
             resolver,
             auth: None,
             connect_timeout: Duration::from_secs(10),
+            on_upstream_error: Some(watchdog.trigger()),
         },
         ks.clone(),
     ) {
         Ok(h) => h,
         Err(err) => {
             ui::print_fail("gateway:", &format!("failed to start ({err})"));
+            watchdog.stop();
             return 1;
         }
     };
@@ -586,18 +682,31 @@ fn run_gateway(
     ui::print_ok("network_mode:", &resolved.display_label());
     ui::print_ok("listening:", &format!("socks5h://{}", gw.local_addr()));
     ui::print_ok("dns_mode:", dns_label);
+    ui::print_ok("ks_policy:", &recovery_policy.display_label());
     ui::print_ok("egress_ipv4:", &baseline.ipv4.to_string());
     print_ipv6_status(&baseline.ipv6_status);
     print_online_geoip(&resolved.mode, IpAddr::V4(baseline.ipv4));
     ui::print_ok("kill_switch:", &format!("{:?}", ks.state()));
 
-    while ks.is_open() {
+    let mut was_open = true;
+    loop {
+        let open_now = ks.is_open();
+        if was_open && !open_now {
+            let reason = match ks.state() {
+                KillSwitchState::Tripped { reason } => reason,
+                other => format!("{other:?}"),
+            };
+            ui::print_fail(
+                "kill_switch:",
+                &format!("FROZEN ({reason}) — waiting for recovery..."),
+            );
+            was_open = false;
+        } else if !was_open && open_now {
+            ui::print_ok("kill_switch:", "RECOVERED — traffic resumed");
+            was_open = true;
+        }
         thread::sleep(Duration::from_millis(250));
     }
-    ui::print_fail("kill_switch:", &format!("tripped ({:?})", ks.state()));
-    watchdog.stop();
-    gw.shutdown();
-    3
 }
 
 fn run_interactive() {
@@ -627,7 +736,16 @@ fn run_interactive() {
                 ui::enter_screen(&ver, "Launch Ghost Browser (Zero-Trace)");
                 let url_in = ui::prompt("Start URL (blank = about:blank): ").unwrap_or_default();
                 let url = if url_in.is_empty() { None } else { Some(url_in) };
-                let _ = run_launch(url, None, false, None, WebRtcMode::Off, false);
+                let mode_in = ui::prompt("Kill-Switch recovery [1=Strict IP (default), 2=Country Blocklist]: ")
+                    .unwrap_or_default();
+                let recovery_policy = if mode_in == "2" {
+                    let cc_in = ui::prompt("Blocked countries [IR]: ").unwrap_or_default();
+                    let csv = if cc_in.trim().is_empty() { "IR" } else { cc_in.trim() };
+                    RecoveryPolicy::from_blocklist(csv.split(',').map(|s| s.to_string()).collect())
+                } else {
+                    RecoveryPolicy::StrictIp
+                };
+                let _ = run_launch(url, None, false, None, WebRtcMode::Off, false, 30, recovery_policy, false);
                 ui::pause_for_enter();
                 redraw = true;
             }
@@ -660,7 +778,7 @@ fn run_interactive() {
                 } else {
                     Some(proxy_in)
                 };
-                let _ = run_gateway(port, proxy, false, 5, false, None, false);
+                let _ = run_gateway(port, proxy, false, 30, false, None, false, RecoveryPolicy::StrictIp);
                 ui::pause_for_enter();
                 redraw = true;
             }
@@ -719,8 +837,21 @@ fn main() {
             engine,
             webrtc,
             allow_ipv6_leak,
+            interval_secs,
+            recovery_policy,
+            kill_on_trip,
         }) => {
-            let code = run_launch(url, proxy, direct_tunnel, engine, webrtc, allow_ipv6_leak);
+            let code = run_launch(
+                url,
+                proxy,
+                direct_tunnel,
+                engine,
+                webrtc,
+                allow_ipv6_leak,
+                interval_secs,
+                recovery_policy,
+                kill_on_trip,
+            );
             std::process::exit(code);
         }
         Ok(CliAction::Probe {
@@ -750,6 +881,7 @@ fn main() {
             allow_ipv6_leak,
             doh_url,
             system_dns,
+            recovery_policy,
         }) => {
             let code = run_gateway(
                 port,
@@ -759,6 +891,7 @@ fn main() {
                 allow_ipv6_leak,
                 doh_url,
                 system_dns,
+                recovery_policy,
             );
             std::process::exit(code);
         }
@@ -806,15 +939,16 @@ mod tests {
             })
         );
         assert_eq!(
-            parse_args(&vec_args(&["gateway", "--port", "9055", "--interval", "3", "--allow-ipv6-leak", "--doh-url", "https://1.1.1.1/dns-query"])),
+            parse_args(&vec_args(&["gateway", "--port", "9055", "--interval", "10", "--allow-ipv6-leak", "--doh-url", "https://1.1.1.1/dns-query"])),
             Ok(CliAction::Gateway {
                 port: 9055,
                 proxy: None,
                 direct_tunnel: false,
-                interval_secs: 3,
+                interval_secs: 10,
                 allow_ipv6_leak: true,
                 doh_url: Some("https://1.1.1.1/dns-query".to_string()),
                 system_dns: false,
+                recovery_policy: RecoveryPolicy::StrictIp,
             })
         );
     }
@@ -828,6 +962,9 @@ mod tests {
                 "https://example.com",
                 "--webrtc",
                 "proxy",
+                "--block-countries",
+                "ir,ru",
+                "--kill-on-trip",
                 "--allow-ipv6-leak"
             ])),
             Ok(CliAction::Launch {
@@ -837,6 +974,12 @@ mod tests {
                 engine: None,
                 webrtc: WebRtcMode::ProxyOnly,
                 allow_ipv6_leak: true,
+                interval_secs: 30,
+                recovery_policy: RecoveryPolicy::from_blocklist(vec![
+                    "IR".to_string(),
+                    "RU".to_string()
+                ]),
+                kill_on_trip: true,
             })
         );
     }
