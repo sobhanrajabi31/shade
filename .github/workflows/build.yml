@@ -643,3 +643,17 @@ jobs:
                 echo "Deleting old run $RUN_ID (and its artifacts)..."
                 gh api -X DELETE "repos/${{ github.repository }}/actions/runs/${RUN_ID}" || true
               done
+          echo "Deleting any leftover runs/logs from removed engine-build.yml..."
+          gh api --paginate "repos/${{ github.repository }}/actions/runs?per_page=100" \
+            --jq '.workflow_runs[] | select(.path == ".github/workflows/engine-build.yml" or .name == "Build S·H·A·D·E Engine") | .id' \
+            | while read -r RUN_ID; do
+                [ -z "$RUN_ID" ] && continue
+                echo "Deleting engine-build run $RUN_ID..."
+                gh api -X DELETE "repos/${{ github.repository }}/actions/runs/${RUN_ID}" || true
+              done
+          gh release list --limit 50 --json tagName --jq '.[] | select(.tagName | startswith("engine-esr-")) | .tagName' \
+            | while read -r ENG_TAG; do
+                [ -z "$ENG_TAG" ] && continue
+                echo "Deleting engine release $ENG_TAG..."
+                gh release delete "$ENG_TAG" --cleanup-tag --yes || true
+              done

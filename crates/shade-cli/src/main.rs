@@ -337,7 +337,7 @@ fn run_launch(
     let Some(engine) = discover_engine(engine_path.as_deref()) else {
         ui::print_fail(
             "engine:",
-            "not found (extract S·H·A·D·E Engine or Firefox into ./engine/, set SHADE_ENGINE_PATH, or pass --engine <path>)",
+            "not found (extract Firefox ESR / Firefox into ./engine/ next to shade, set SHADE_ENGINE_PATH, or pass --engine <path>)",
         );
         return 1;
     };

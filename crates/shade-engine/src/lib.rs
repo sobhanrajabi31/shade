@@ -73,6 +73,9 @@ fn scan_dir_for_engine(base: &Path, out: &mut Vec<(EngineKind, PathBuf)>) {
         "camoufox/camoufox.exe",
         "camoufox/camoufox",
         "Camoufox.app/Contents/MacOS/camoufox",
+        "core/firefox.exe",
+        "firefox/firefox.exe",
+        "firefox/firefox",
     ];
     for rel in DIRECT_RELS {
         out.push((classify_kind(Path::new(rel)), base.join(rel)));
@@ -88,6 +91,9 @@ fn scan_dir_for_engine(base: &Path, out: &mut Vec<(EngineKind, PathBuf)>) {
         "camoufox/camoufox.exe",
         "camoufox/camoufox",
         "Camoufox.app/Contents/MacOS/camoufox",
+        "core/firefox.exe",
+        "firefox/firefox.exe",
+        "firefox/firefox",
         "firefox.exe",
         "firefox",
     ];
@@ -117,6 +123,12 @@ fn scan_dir_for_engine(base: &Path, out: &mut Vec<(EngineKind, PathBuf)>) {
                 "camoufox.exe",
                 "camoufox",
                 "Camoufox.app/Contents/MacOS/camoufox",
+                "engine/core/firefox.exe",
+                "engine/firefox/firefox.exe",
+                "engine/firefox/firefox",
+                "core/firefox.exe",
+                "firefox/firefox.exe",
+                "firefox/firefox",
             ] {
                 out.push((classify_kind(Path::new(rel)), sub.join(rel)));
             }
@@ -139,6 +151,11 @@ fn candidate_paths() -> Vec<(EngineKind, PathBuf)> {
                     "engine/Camoufox.app/Contents/MacOS/camoufox",
                     "camoufox/camoufox.exe",
                     "camoufox/camoufox",
+                    "engine/core/firefox.exe",
+                    "engine/firefox.exe",
+                    "engine/firefox",
+                    "firefox/firefox.exe",
+                    "firefox/firefox",
                 ] {
                     list.push((classify_kind(Path::new(rel)), parent.join(rel)));
                 }
