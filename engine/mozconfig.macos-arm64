@@ -1,5 +1,4 @@
 . "$topsrcdir/mozconfig.common"
-ac_add_options --target=aarch64-apple-darwin
 if command -v sccache >/dev/null 2>&1; then
   ac_add_options --with-ccache=sccache
 fi

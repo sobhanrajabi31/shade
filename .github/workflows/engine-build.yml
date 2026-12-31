@@ -7,10 +7,10 @@ on:
         description: "Target platform to build"
         required: false
         type: choice
-        default: linux-x64
+        default: windows-x64
         options:
-          - linux-x64
           - windows-x64
+          - linux-x64
           - macos-arm64
           - all
       esr_version:
@@ -193,17 +193,50 @@ jobs:
             sccache-windows-${{ needs.resolve.outputs.version }}-
             sccache-windows-
 
+      - name: Ensure Windows build tools (LLVM, NASM, cbindgen)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Get-PSDrive C,D | Format-Table Name,Free,Used -AutoSize
+          if (Test-Path "C:\Program Files\LLVM\bin") {
+            $env:PATH = "C:\Program Files\LLVM\bin;$env:PATH"
+          }
+          if (Test-Path "$env:USERPROFILE\.cargo\bin") {
+            $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
+          }
+          if (-not (Get-Command clang-cl -ErrorAction SilentlyContinue)) {
+            choco install llvm -y --no-progress
+            $env:PATH = "C:\Program Files\LLVM\bin;$env:PATH"
+          }
+          if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
+            choco install nasm -y --no-progress
+            if (Test-Path "C:\Program Files\NASM") {
+              $env:PATH = "C:\Program Files\NASM;$env:PATH"
+            }
+          }
+          if (-not (Get-Command cbindgen -ErrorAction SilentlyContinue)) {
+            cargo install --locked cbindgen
+          }
+          "C:\Program Files\LLVM\bin" | Add-Content $env:GITHUB_PATH
+          "C:\Program Files\NASM" | Add-Content $env:GITHUB_PATH
+          "$env:USERPROFILE\.cargo\bin" | Add-Content $env:GITHUB_PATH
+
       - name: Download, verify, patch, build & strip
         shell: pwsh
         env:
           SRC_URL: ${{ needs.resolve.outputs.url }}
           SRC_SHA256: ${{ needs.resolve.outputs.sha256 }}
+          MSYS2_PATH_TYPE: inherit
+          MACH_HIDE_DEV_DRIVE_SUGGESTION: "1"
           MOZILLABUILD: C:\mozilla-build
           MOZ_NOSPAM: "1"
         run: |
           $ErrorActionPreference = "Stop"
           $env:SCCACHE_DIR = "$env:LOCALAPPDATA\Mozilla\sccache"
           New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\Mozilla\sccache" | Out-Null
+          New-Item -ItemType Directory -Force "$env:USERPROFILE\.mozbuild" | Out-Null
+          New-Item -ItemType File -Force "$env:USERPROFILE\.mozbuild\.ANTIVIRUS_EXCLUSIONS_DONE" | Out-Null
+
           Invoke-WebRequest -Uri $env:SRC_URL -OutFile firefox.source.tar.xz
           $actual = (Get-FileHash firefox.source.tar.xz -Algorithm SHA256).Hash.ToLower()
           if ($actual -ne $env:SRC_SHA256.ToLower()) {
@@ -217,18 +250,26 @@ jobs:
           Copy-Item engine/mozconfig.common src/mozconfig.common
           Copy-Item engine/mozconfig.windows-x64 src/.mozconfig
 
+          $useC = (Get-PSDrive C).Free -gt (Get-PSDrive D).Free
+          if ($useC) {
+            $objDir = "C:\shade-obj"
+            Add-Content src/.mozconfig "`nmk_add_options MOZ_OBJDIR=C:/shade-obj"
+          } else {
+            $objDir = "src\obj-shade"
+          }
+
           $posixSrc = "$((Get-Location).Path -replace '\\','/')/src"
-          & "C:\mozilla-build\msys2\usr\bin\bash.exe" -lc "export PATH=\$HOME/.mozbuild/sccache:/c/mozilla-build/bin:/c/mozilla-build/python3:/c/mozilla-build/python3/Scripts:/c/mozilla-build/msys2/usr/bin:/c/Windows/System32:/c/Windows/System32/WindowsPowerShell/v1.0:\$PATH && cd '$posixSrc' && ./mach --no-interactive bootstrap --application-choice=browser && ./mach build && ./mach package"
+          & "C:\mozilla-build\msys2\usr\bin\bash.exe" -lc "export PATH=\$HOME/.mozbuild/sccache:'/c/Program Files/LLVM/bin':'/c/Program Files/NASM':/c/mozilla-build/bin:/c/mozilla-build/python3:/c/mozilla-build/python3/Scripts:/c/mozilla-build/msys2/usr/bin:\$PATH && which clang-cl lld-link nasm cbindgen node rustc || true && cd '$posixSrc' && ./mach --no-interactive bootstrap --application-choice=browser && ./mach build && ./mach package"
           if ($LASTEXITCODE -ne 0) {
             throw "MozillaBuild mach failed with exit code $LASTEXITCODE"
           }
 
-          $distDir = if (Test-Path "src\obj-shade\dist\shade-engine") {
-            "src\obj-shade\dist\shade-engine"
-          } elseif (Test-Path "src\obj-shade\dist\firefox") {
-            "src\obj-shade\dist\firefox"
+          $distDir = if (Test-Path "$objDir\dist\shade-engine") {
+            "$objDir\dist\shade-engine"
+          } elseif (Test-Path "$objDir\dist\firefox") {
+            "$objDir\dist\firefox"
           } else {
-            "src\obj-shade\dist\bin"
+            "$objDir\dist\bin"
           }
           New-Item -ItemType Directory -Force engine-dist | Out-Null
           python engine/scripts/strip_package.py --dist-dir $distDir --engine-config-dir engine --platform windows-x64 --out-file engine-dist/SHADE-Engine-Windows-x64.zip
@@ -251,6 +292,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
       - name: Cache sccache
         uses: actions/cache@v4
