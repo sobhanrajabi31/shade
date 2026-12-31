@@ -280,12 +280,47 @@ pub struct LaunchSpec<'a> {
 pub struct RunningEngine {
     child: Child,
     exited: bool,
+    #[cfg(target_os = "windows")]
+    job_handle: isize,
+}
+
+#[cfg(target_os = "windows")]
+#[repr(C)]
+struct JobObjectBasicAccountingInformation {
+    total_user_time: i64,
+    total_kernel_time: i64,
+    this_period_total_user_time: i64,
+    this_period_total_kernel_time: i64,
+    total_page_fault_count: u32,
+    total_processes: u32,
+    active_processes: u32,
+    total_terminated_processes: u32,
+}
+
+#[cfg(target_os = "windows")]
+#[link(name = "kernel32")]
+extern "system" {
+    fn CreateJobObjectW(lp_job_attributes: *const std::ffi::c_void, lp_name: *const u16) -> isize;
+    fn AssignProcessToJobObject(h_job: isize, h_process: isize) -> i32;
+    fn QueryInformationJobObject(
+        h_job: isize,
+        job_object_information_class: u32,
+        lp_job_object_information: *mut std::ffi::c_void,
+        cb_job_object_information_length: u32,
+        lp_return_length: *mut u32,
+    ) -> i32;
+    fn TerminateJobObject(h_job: isize, u_exit_code: u32) -> i32;
+    fn CloseHandle(h_object: isize) -> i32;
 }
 
 impl RunningEngine {
     /// Spawn the engine with zero-trace env vars, timezone lock, and optional `CAMOU_CONFIG_*`.
     pub fn spawn(spec: LaunchSpec<'_>) -> std::io::Result<Self> {
         let mut cmd = Command::new(&spec.engine.path);
+        #[cfg(target_os = "windows")]
+        {
+            cmd.arg("-wait-for-browser");
+        }
         cmd.arg("-no-remote")
             .arg("-profile")
             .arg(spec.profile.path())
@@ -307,16 +342,59 @@ impl RunningEngine {
         cmd.arg(normalize_start_url(spec.start_url));
 
         let child = cmd.spawn()?;
+        #[cfg(target_os = "windows")]
+        let job_handle = {
+            use std::os::windows::io::AsRawHandle;
+            unsafe {
+                let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                if job != 0 {
+                    if AssignProcessToJobObject(job, child.as_raw_handle() as isize) == 0 {
+                        CloseHandle(job);
+                        0
+                    } else {
+                        job
+                    }
+                } else {
+                    0
+                }
+            }
+        };
+
         Ok(Self {
             child,
             exited: false,
+            #[cfg(target_os = "windows")]
+            job_handle,
         })
     }
 
-    /// Return `Some(exit_code)` if the browser has exited, otherwise `None`.
+    /// Return `Some(exit_code)` if the browser (entire process tree on Windows) has exited.
     pub fn try_exited(&mut self) -> std::io::Result<Option<Option<i32>>> {
         if self.exited {
             return Ok(Some(None));
+        }
+        #[cfg(target_os = "windows")]
+        if self.job_handle != 0 {
+            let mut info = std::mem::MaybeUninit::<JobObjectBasicAccountingInformation>::zeroed();
+            let mut ret_len = 0u32;
+            let ok = unsafe {
+                QueryInformationJobObject(
+                    self.job_handle,
+                    1,
+                    info.as_mut_ptr() as *mut std::ffi::c_void,
+                    std::mem::size_of::<JobObjectBasicAccountingInformation>() as u32,
+                    &mut ret_len,
+                )
+            };
+            if ok != 0 {
+                let active = unsafe { info.assume_init().active_processes };
+                if active > 0 {
+                    return Ok(None);
+                }
+                self.exited = true;
+                let _ = self.child.try_wait();
+                return Ok(Some(None));
+            }
         }
         match self.child.try_wait()? {
             Some(status) => {
@@ -327,10 +405,16 @@ impl RunningEngine {
         }
     }
 
-    /// Forcefully terminate and reap the browser process (used on Kill-Switch trip).
+    /// Forcefully terminate and reap the browser process (entire tree on Windows).
     pub fn terminate(&mut self) {
         if self.exited {
             return;
+        }
+        #[cfg(target_os = "windows")]
+        if self.job_handle != 0 {
+            unsafe {
+                TerminateJobObject(self.job_handle, 1);
+            }
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
@@ -341,6 +425,13 @@ impl RunningEngine {
 impl Drop for RunningEngine {
     fn drop(&mut self) {
         self.terminate();
+        #[cfg(target_os = "windows")]
+        if self.job_handle != 0 {
+            unsafe {
+                CloseHandle(self.job_handle);
+            }
+            self.job_handle = 0;
+        }
     }
 }
 
@@ -415,5 +506,11 @@ mod tests {
         assert!(found.iter().any(|(k, p)| *k == EngineKind::Camoufox && p == &nested_bin));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn win32_job_accounting_struct_is_48_bytes() {
+        assert_eq!(std::mem::size_of::<JobObjectBasicAccountingInformation>(), 48);
     }
 }

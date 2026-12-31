@@ -72,10 +72,25 @@ pub fn render_user_js(gateway_port: u16, persona: &Persona) -> String {
         format!("user_pref(\"intl.locale.requested\", {});", js_str(&persona.locale)),
         // Allow future Ghost UI chrome stylesheets.
         "user_pref(\"toolkit.legacyUserProfileCustomizations.stylesheets\", true);".to_string(),
-        // Skip first-run welcome/telemetry modals.
+        // Skip first-run welcome, Terms of Use modal, and telemetry prompts.
         "user_pref(\"browser.shell.checkDefaultBrowser\", false);".to_string(),
         "user_pref(\"browser.aboutwelcome.enabled\", false);".to_string(),
         "user_pref(\"browser.startup.homepage_override.mstone\", \"ignore\");".to_string(),
+        "user_pref(\"termsofuse.bypassNotification\", true);".to_string(),
+        "user_pref(\"termsofuse.acceptedVersion\", 99);".to_string(),
+        "user_pref(\"datareporting.policy.dataSubmissionPolicyBypassNotification\", true);".to_string(),
+        "user_pref(\"datareporting.policy.firstRunURL\", \"\");".to_string(),
+        "user_pref(\"browser.startup.homepage\", \"about:blank\");".to_string(),
+        "user_pref(\"browser.newtabpage.enabled\", false);".to_string(),
+        "user_pref(\"browser.newtab.preload\", false);".to_string(),
+        "user_pref(\"browser.toolbars.bookmarks.visibility\", \"never\");".to_string(),
+        // Dark Ghost UI palette defaults.
+        "user_pref(\"ui.systemUsesDarkTheme\", 1);".to_string(),
+        "user_pref(\"layout.css.prefers-color-scheme.content-override\", 0);".to_string(),
+        // Native Gecko C++ Fingerprinting Protection (keep IP-matched TZ & dark theme).
+        "user_pref(\"privacy.fingerprintingProtection\", true);".to_string(),
+        "user_pref(\"privacy.fingerprintingProtection.pbmode\", true);".to_string(),
+        "user_pref(\"privacy.fingerprintingProtection.overrides\", \"+AllTargets,-JSDateTimeUTC,-CSSPrefersColorScheme\");".to_string(),
     ];
 
     match persona.webrtc {

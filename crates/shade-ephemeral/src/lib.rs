@@ -1,5 +1,6 @@
 //! Ephemeral zero-trace browser profile manager for S·H·A·D·E.
 
+pub mod chrome;
 pub mod prefs;
 
 use shade_identity::Persona;
@@ -11,6 +12,8 @@ const SESSION_PREFIX: &str = "shade-session-";
 const SENSITIVE_FILES: &[&str] = &[
     "user.js",
     "shade.config.json",
+    "chrome/userChrome.css",
+    "chrome/userContent.css",
     "prefs.js",
     "cookies.sqlite",
     "places.sqlite",
@@ -92,6 +95,10 @@ impl EphemeralProfile {
         let user_js = prefs::render_user_js(gateway_port, persona);
         fs::write(dir.join("user.js"), user_js)?;
         fs::write(dir.join("shade.config.json"), persona.to_shade_config_json())?;
+        let chrome_dir = dir.join("chrome");
+        fs::create_dir_all(&chrome_dir)?;
+        fs::write(chrome_dir.join("userChrome.css"), chrome::render_user_chrome_css())?;
+        fs::write(chrome_dir.join("userContent.css"), chrome::render_user_content_css())?;
         Ok(Self {
             path: dir,
             burned: false,
@@ -161,6 +168,8 @@ mod tests {
         assert!(js.contains("network.trr.mode\", 5"));
         assert!(js.contains("media.peerconnection.enabled\", false"));
         assert!(js.contains("browser.privatebrowsing.autostart\", true"));
+        assert!(js.contains("termsofuse.bypassNotification\", true"));
+        assert!(js.contains("privacy.fingerprintingProtection\", true"));
     }
 
     #[test]
@@ -179,6 +188,8 @@ mod tests {
         let path = prof.path().to_path_buf();
         assert!(path.join("user.js").is_file());
         assert!(prof.shade_config_path().is_file());
+        assert!(path.join("chrome").join("userChrome.css").is_file());
+        assert!(path.join("chrome").join("userContent.css").is_file());
         prof.burn().unwrap();
         assert!(!path.exists());
     }
