@@ -1,8 +1,0 @@
-# Ordered patch queue for S·H·A·D·E Engine (Firefox ESR 153.9.0esr).
-# One relative .patch filename per line; lines starting with # are ignored.
-#
-# Phase 6B C++ anti-detect patches will be added here in order:
-#   - shade-config-reader.patch     (load SHADE_CONFIG_PATH JSON once at startup)
-#   - timezone-locale-override.patch
-#   - navigator-screen-parity.patch
-#   - webrtc-strict-gate.patch
