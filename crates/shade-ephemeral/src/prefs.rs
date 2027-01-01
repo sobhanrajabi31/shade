@@ -27,7 +27,7 @@ pub fn render_user_js(gateway_port: u16, persona: &Persona) -> String {
 pub fn render_user_js_with_hud(gateway_port: u16, hud_port: Option<u16>, persona: &Persona) -> String {
     let fpp_overrides = match persona.os {
         OsFamily::Windows => "+AllTargets,-CSSPrefersColorScheme",
-        OsFamily::Linux | OsFamily::MacOS => "+AllTargets,-JSDateTimeUTC,-CSSPrefersColorScheme",
+        OsFamily::Linux | OsFamily::MacOs => "+AllTargets,-JSDateTimeUTC,-CSSPrefersColorScheme",
     };
     let no_proxies_on = match hud_port {
         Some(p) => format!("127.0.0.1:{p}"),
