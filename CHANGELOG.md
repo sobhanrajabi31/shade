@@ -14,6 +14,7 @@ All notable changes to S·H·A·D·E follow [Semantic Versioning](https://semver
 
 - **Token-locked localhost HUD (`crates/shade-hud/`):** Add `std`-only `HudServer` bound to `127.0.0.1:0` with 128-bit RAM token, constant-time `ct_eq`, strict `Host`/`Origin` anti-CSRF checks, CSP headers, `GET /`, `GET /killswitch`, `GET /api/status`, `POST /api/burn`, and `POST /api/close`.
 - **Scoped proxy bypass & relaunch loop (`crates/shade-ephemeral/src/{prefs,lib}.rs`, `crates/shade-cli/`):** Add `render_user_js_with_hud` setting `network.proxy.no_proxies_on` strictly to `127.0.0.1:<hud_port>`, and wrap `run_launch` in `'session: loop` handling `HudAction::BurnAndRelaunch` and `HudAction::ShutdownSession`.
+- **Windows Zero-Trace burn reliability (`crates/shade-engine/src/lib.rs`, `crates/shade-ephemeral/src/lib.rs`, `crates/shade-cli/src/main.rs`):** Wait for Win32 Job Object `active_processes == 0` in `RunningEngine::terminate`, retry `EphemeralProfile::burn` with readonly-flag clearing and backoff before marking burned, and surface partial-wipe warnings instead of discarding `burn()` errors.
 
 ## [0.2.0] - 2026-12-30
 

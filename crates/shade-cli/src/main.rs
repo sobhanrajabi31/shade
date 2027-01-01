@@ -652,11 +652,19 @@ fn run_launch(
             }
         }
 
-        let _ = profile.burn();
         hud.shutdown();
         watchdog.stop();
         gw.shutdown();
-        ui::print_ok("cleanup:", "ephemeral profile wiped");
+        match profile.burn() {
+            Ok(()) => ui::print_ok("cleanup:", "ephemeral profile wiped"),
+            Err(err) => ui::print_warn(
+                "cleanup:",
+                &format!(
+                    "ephemeral profile wipe incomplete ({err}); path: {}",
+                    profile.path().display()
+                ),
+            ),
+        }
 
         if should_burn {
             relaunch_url = None;

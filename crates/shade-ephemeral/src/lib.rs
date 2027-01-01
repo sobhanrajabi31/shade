@@ -83,6 +83,45 @@ fn wipe_file(path: &Path) {
     }
 }
 
+/// Clear read-only permissions recursively so Windows can delete locked/readonly profile files.
+fn clear_readonly_recursive(path: &Path) {
+    if let Ok(meta) = fs::metadata(path) {
+        let mut perms = meta.permissions();
+        if perms.readonly() {
+            perms.set_readonly(false);
+            let _ = fs::set_permissions(path, perms);
+        }
+        if meta.is_dir() {
+            if let Ok(entries) = fs::read_dir(path) {
+                for entry in entries.flatten() {
+                    clear_readonly_recursive(&entry.path());
+                }
+            }
+        }
+    }
+}
+
+/// Remove a directory with short retries so transient OS file locks release cleanly.
+fn remove_dir_with_retries(path: &Path) -> std::io::Result<()> {
+    for attempt in 0..20 {
+        if !path.exists() {
+            return Ok(());
+        }
+        match fs::remove_dir_all(path) {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                if attempt == 19 {
+                    return Err(err);
+                }
+                clear_readonly_recursive(path);
+                let delay_ms = if attempt < 5 { 50 } else { 100 };
+                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// An isolated, zero-trace Firefox/Camoufox profile directory destroyed on `burn()` / `Drop`.
 #[derive(Debug)]
 pub struct EphemeralProfile {
@@ -149,13 +188,13 @@ impl EphemeralProfile {
         if self.burned {
             return Ok(());
         }
-        self.burned = true;
         if self.path.exists() {
             for name in SENSITIVE_FILES {
                 wipe_file(&self.path.join(name));
             }
-            fs::remove_dir_all(&self.path)?;
+            remove_dir_with_retries(&self.path)?;
         }
+        self.burned = true;
         Ok(())
     }
 }
@@ -218,6 +257,22 @@ mod tests {
         let content_css = chrome::render_user_content_css();
         assert!(content_css.contains("#category-sync"));
         assert!(content_css.contains("#connectionGroup"));
+    }
+
+    #[test]
+    fn burn_removes_readonly_files_and_directory() {
+        let p = sample_persona(WebRtcMode::Off, 99887766);
+        let mut profile = EphemeralProfile::create(19080, &p).unwrap();
+        let nested = profile.path().join("readonly_dir");
+        fs::create_dir_all(&nested).unwrap();
+        let file = nested.join("locked.txt");
+        fs::write(&file, b"temp").unwrap();
+        let mut perms = fs::metadata(&file).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&file, perms).unwrap();
+        let dir = profile.path().to_path_buf();
+        profile.burn().unwrap();
+        assert!(!dir.exists());
     }
 
     #[test]

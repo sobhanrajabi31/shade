@@ -422,6 +422,24 @@ impl RunningEngine {
             unsafe {
                 TerminateJobObject(self.job_handle, 1);
             }
+            for _ in 0..80 {
+                let mut info =
+                    std::mem::MaybeUninit::<JobObjectBasicAccountingInformation>::zeroed();
+                let mut ret_len = 0u32;
+                let ok = unsafe {
+                    QueryInformationJobObject(
+                        self.job_handle,
+                        1,
+                        info.as_mut_ptr() as *mut std::ffi::c_void,
+                        std::mem::size_of::<JobObjectBasicAccountingInformation>() as u32,
+                        &mut ret_len,
+                    )
+                };
+                if ok == 0 || unsafe { info.assume_init().active_processes } == 0 {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
