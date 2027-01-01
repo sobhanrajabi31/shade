@@ -426,6 +426,7 @@ jobs:
           TAG: ${{ needs.version.outputs.tag }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
           BRANCH: ${{ github.ref_name }}
+          UPDATER_SIGNING_KEY: ${{ secrets.UPDATER_SIGNING_KEY }}
         run: |
           set -euo pipefail
 
@@ -435,6 +436,13 @@ jobs:
           cp artifacts/SHADE-Source/SHADE-Source.zip release-assets/
 
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
+
+          if [ -n "${UPDATER_SIGNING_KEY:-}" ]; then
+            python3 -c "import cryptography" 2>/dev/null || pip3 install --quiet cryptography
+            python3 scripts/sign_checksums.py release-assets/SHA256SUMS.txt release-assets/SHA256SUMS.txt.sig
+          else
+            echo "WARNING: UPDATER_SIGNING_KEY secret is not set; skipping SHA256SUMS.txt.sig"
+          fi
 
           SHORT_SHA="$(git rev-parse --short HEAD)"
           RENDER_ARGS=(
@@ -449,35 +457,6 @@ jobs:
             RENDER_ARGS+=(--prerelease --branch "$BRANCH" --commit "$SHORT_SHA")
           fi
           python3 scripts/render_release_notes.py "${RENDER_ARGS[@]}"
-
-      - name: Delete matching pre-release before official release
-        if: needs.version.outputs.prerelease == 'false'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          set -euo pipefail
-
-          PREFIX="v${VERSION}-"
-          MATCHING_TAGS=$(gh release list --limit 100 --json tagName,isPrerelease \
-            | jq -r '.[] | select(.isPrerelease) | .tagName')
-
-          if [ -n "$MATCHING_TAGS" ]; then
-            while IFS= read -r PRE_TAG; do
-              [ -z "$PRE_TAG" ] && continue
-              echo "Deleting pre-release and tag ${PRE_TAG} before publishing v${VERSION}..."
-              gh release delete "$PRE_TAG" --cleanup-tag --yes
-            done <<< "$MATCHING_TAGS"
-          else
-            echo "No matching pre-release found for v${VERSION}."
-          fi
-
-          if git ls-remote --exit-code --tags origin "refs/tags/v${VERSION}-test" >/dev/null 2>&1; then
-            echo "Deleting leftover pre-release tag v${VERSION}-test..."
-            git push origin --delete "v${VERSION}-test" || true
-          fi
 
       - name: Publish Tag & GitHub Release
         shell: bash
@@ -530,6 +509,34 @@ jobs:
               --title "$TITLE" \
               --notes-file release_notes.md \
               $FLAGS
+          fi
+
+      - name: Delete matching pre-release after official release
+        if: success() && needs.version.outputs.prerelease == 'false'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          MATCHING_TAGS=$(gh release list --limit 100 --json tagName,isPrerelease \
+            | jq -r '.[] | select(.isPrerelease) | .tagName')
+
+          if [ -n "$MATCHING_TAGS" ]; then
+            while IFS= read -r PRE_TAG; do
+              [ -z "$PRE_TAG" ] && continue
+              echo "Deleting pre-release and tag ${PRE_TAG} after publishing v${VERSION}..."
+              gh release delete "$PRE_TAG" --cleanup-tag --yes
+            done <<< "$MATCHING_TAGS"
+          else
+            echo "No matching pre-release found for v${VERSION}."
+          fi
+
+          if git ls-remote --exit-code --tags origin "refs/tags/v${VERSION}-test" >/dev/null 2>&1; then
+            echo "Deleting leftover pre-release tag v${VERSION}-test..."
+            git push origin --delete "v${VERSION}-test" || true
           fi
 
       - name: Sync README latest official release version
@@ -593,11 +600,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.version.outputs.tag }}
           VERSION: ${{ needs.version.outputs.version }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
           BRANCH: ${{ github.ref_name }}
+          UPDATER_SIGNING_KEY: ${{ secrets.UPDATER_SIGNING_KEY }}
         run: |
           set -euo pipefail
 
@@ -608,7 +615,7 @@ jobs:
             [ -f "$f" ] || continue
             name="$(basename "$f")"
             case "$name" in
-              SHA256SUMS.txt|SHADE-macOS-ARM64.zip|SHADE-macOS-Intel.zip) continue ;;
+              SHA256SUMS.txt|SHA256SUMS.txt.sig|SHADE-macOS-ARM64.zip|SHADE-macOS-Intel.zip) continue ;;
               *) cp "$f" checksum-dir/ ;;
             esac
           done
@@ -618,16 +625,26 @@ jobs:
 
           (cd checksum-dir && sha256sum * > SHA256SUMS.txt)
 
+          UPLOAD_FILES=(
+            checksum-dir/SHADE-macOS-ARM64.zip
+            checksum-dir/SHADE-macOS-Intel.zip
+            checksum-dir/SHA256SUMS.txt
+          )
+          if [ -n "${UPDATER_SIGNING_KEY:-}" ]; then
+            python3 -c "import cryptography" 2>/dev/null || pip3 install --quiet cryptography
+            python3 scripts/sign_checksums.py checksum-dir/SHA256SUMS.txt checksum-dir/SHA256SUMS.txt.sig
+            gh release delete-asset "$TAG" SHA256SUMS.txt.sig --yes 2>/dev/null || true
+            UPLOAD_FILES+=(checksum-dir/SHA256SUMS.txt.sig)
+          else
+            echo "WARNING: UPDATER_SIGNING_KEY secret is not set; skipping SHA256SUMS.txt.sig"
+          fi
+
           gh release delete-asset "$TAG" SHADE-macOS-ARM64.zip --yes 2>/dev/null || true
           gh release delete-asset "$TAG" SHADE-macOS-Intel.zip --yes 2>/dev/null || true
           gh release delete-asset "$TAG" SHA256SUMS.txt --yes 2>/dev/null || true
           sleep 2
 
-          gh release upload "$TAG" \
-            checksum-dir/SHADE-macOS-ARM64.zip \
-            checksum-dir/SHADE-macOS-Intel.zip \
-            checksum-dir/SHA256SUMS.txt \
-            --clobber
+          gh release upload "$TAG" "${UPLOAD_FILES[@]}" --clobber
 
           RENDER_ARGS=(
             --tag "$TAG"
