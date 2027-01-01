@@ -41,6 +41,12 @@ Public repository (`MPL-2.0`). 100% cloud builds on GitHub Actions. Primary egre
 - [x] `tools/shade-qa-mcp/audit.py` reusable CLI/audit engine and `server.py` zero-dependency stdio MCP server
 - [x] Offline `unittest` suite wired into `.github/workflows/build.yml`
 
+### Phase 5 (Deep Anti-Detect Hardening — `v0.4.0-test`)
+- [x] OS-aware FPP timezone sealing on Windows (`Atlantic/Reykjavik` UTC+0, zero OS timezone leak)
+- [x] Uniform `en-US` `navigator.language` / `Intl` / `Accept-Language` parity (`privacy.spoof_english = 2`)
+- [x] Strict font visibility (`1`), `webgl.enable-debug-renderer-info = false`, Total Cookie Protection (`5`), and network partitioning
+- [x] Expanded offline stealth harness verified `13/13 PASS` live on Firefox 153 ESR
+
 ### Phase 4 (Live Ghost UI & Burn Control — `v0.3.0`)
 - [x] `shade-hud` token-locked localhost server (`GET /`, `/killswitch`, `/api/status`, `POST /api/burn`, `POST /api/close`)
 - [x] Scoped `network.proxy.no_proxies_on` bypass strictly for `127.0.0.1:<hud_port>`

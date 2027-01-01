@@ -76,8 +76,8 @@ def extract_user_js_from_prefs_rs(
     prefs_rs_path: str | pathlib.Path = PREFS_RS_DEFAULT,
     socks_port: int = 19080,
     no_proxies_on: str = "",
-    locale: str = "de-DE",
-    accept_language: str = "de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7",
+    locale: str = "en-US",
+    accept_language: str = "en-US, en",
     webrtc_off: bool = True,
 ) -> str:
     """Parse production Gecko prefs directly from `crates/shade-ephemeral/src/prefs.rs`."""
@@ -86,10 +86,14 @@ def extract_user_js_from_prefs_rs(
     for m in re.finditer(r'"(user_pref\(.*?\);)"\.to_string\(\)', rust_src):
         line = m.group(1).replace(r'\"', '"').replace(r"\\", "\\")
         prefs.append(line)
+    fpp_overrides = (
+        "+AllTargets,-CSSPrefersColorScheme"
+        if os.name == "nt"
+        else "+AllTargets,-JSDateTimeUTC,-CSSPrefersColorScheme"
+    )
+    prefs.append(f'user_pref("privacy.fingerprintingProtection.overrides", "{fpp_overrides}");')
     prefs.append(f'user_pref("network.proxy.socks_port", {socks_port});')
     prefs.append(f'user_pref("network.proxy.no_proxies_on", "{no_proxies_on}");')
-    prefs.append(f'user_pref("intl.accept_languages", "{accept_language}");')
-    prefs.append(f'user_pref("intl.locale.requested", "{locale}");')
     if webrtc_off:
         prefs.append('user_pref("media.peerconnection.enabled", false);')
         prefs.append('user_pref("media.peerconnection.ice.no_host", true);')
@@ -316,7 +320,7 @@ def _remove_dir_retries(path: pathlib.Path) -> bool:
 def run_stealth_audit(
     firefox_exe: str,
     expected_tz: str = "Europe/Berlin",
-    expected_locale: str = "de-DE",
+    expected_locale: str = "en-US",
     prefs_rs_path: str | None = None,
     timeout: float = 20.0,
 ) -> dict[str, Any]:
@@ -380,7 +384,11 @@ def run_stealth_audit(
             "-wait-for-browser",
             "-profile",
             str(tmp_dir),
-            harness.url(expected_tz=expected_tz, expected_locale=expected_locale),
+            harness.url(
+                expected_tz=expected_tz,
+                expected_locale=expected_locale,
+                allow_utc=(os.name == "nt"),
+            ),
         ]
         proc = subprocess.Popen(cmd, **popen_kwargs)
         report = harness.wait_for_report(timeout=timeout)
@@ -429,7 +437,7 @@ def run_full_audit(
     shade_exe: str | None = None,
     firefox_exe: str | None = None,
     expected_tz: str = "Europe/Berlin",
-    expected_locale: str = "de-DE",
+    expected_locale: str = "en-US",
 ) -> dict[str, Any]:
     """Run all applicable QA suites and return a unified scorecard."""
     sections: dict[str, Any] = {}
@@ -469,7 +477,7 @@ def main() -> int:
     parser.add_argument("--shade", default="", help="Path to shade binary")
     parser.add_argument("--firefox", default="", help="Path to portable Firefox/Gecko binary")
     parser.add_argument("--expected-tz", default="Europe/Berlin")
-    parser.add_argument("--expected-locale", default="de-DE")
+    parser.add_argument("--expected-locale", default="en-US")
     parser.add_argument("--stealth-only", action="store_true")
     parser.add_argument("--zero-trace-only", action="store_true")
     parser.add_argument("--json", action="store_true")

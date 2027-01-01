@@ -76,6 +76,16 @@ class StealthHarnessServer:
                 if parsed.path in ("/", "/index.html"):
                     self._send(200, "text/html; charset=utf-8", INDEX_HTML.encode("utf-8"))
                     return
+                if parsed.path == "/headers":
+                    data = {
+                        "user_agent": self.headers.get("User-Agent", ""),
+                        "accept_language": self.headers.get("Accept-Language", ""),
+                        "sec_ch_ua": self.headers.get("Sec-CH-UA", ""),
+                        "dnt": self.headers.get("DNT", ""),
+                        "sec_gpc": self.headers.get("Sec-GPC", ""),
+                    }
+                    self._send(200, "application/json", json.dumps(data).encode("utf-8"))
+                    return
                 self._send(404, "text/plain; charset=utf-8", b"Not Found")
 
             def do_POST(self) -> None:  # noqa: N802
@@ -120,12 +130,14 @@ class StealthHarnessServer:
         self._httpd.server_close()
         self._thread.join(timeout=2.0)
 
-    def url(self, expected_tz: str = "", expected_locale: str = "") -> str:
+    def url(self, expected_tz: str = "", expected_locale: str = "", allow_utc: bool = False) -> str:
         params = {"token": self.token}
         if expected_tz:
             params["expected_tz"] = expected_tz
         if expected_locale:
             params["expected_locale"] = expected_locale
+        if allow_utc:
+            params["allow_utc"] = "1"
         return f"http://127.0.0.1:{self.port}/?{urllib.parse.urlencode(params)}"
 
     def wait_for_report(self, timeout: float = 20.0) -> dict[str, Any] | None:

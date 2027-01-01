@@ -51,6 +51,7 @@
   const TOKEN = params.get("token") || "";
   const EXPECTED_TZ = params.get("expected_tz") || "";
   const EXPECTED_LOCALE = params.get("expected_locale") || "";
+  const ALLOW_UTC = params.get("allow_utc") === "1";
   const checks = [];
 
   function add(name, status, detail) {
@@ -91,7 +92,10 @@
         "  self.postMessage({",
         "    tz, offset, locale,",
         "    language: navigator.language || '',",
-        "    languages: Array.from(navigator.languages || [])",
+        "    languages: Array.from(navigator.languages || []),",
+        "    userAgent: navigator.userAgent || '',",
+        "    platform: navigator.platform || '',",
+        "    hardwareConcurrency: navigator.hardwareConcurrency || 0",
         "  });",
         "};"
       ].join("\n");
@@ -157,26 +161,67 @@
   const workerData = await probeWorker();
   const mainTz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
   const mainOffset = new Date().getTimezoneOffset();
+  const isUtcFpp = mainOffset === 0 && (mainTz === "UTC" || mainTz === "Atlantic/Reykjavik" || mainTz === "Etc/UTC");
+  const tzOk = !EXPECTED_TZ || mainTz === EXPECTED_TZ || (ALLOW_UTC && isUtcFpp);
   if (!workerData) {
     add("timezone_parity", "WARN", "main tz=" + mainTz + " offset=" + mainOffset + " (worker unavailable)");
   } else if (mainTz !== workerData.tz || mainOffset !== workerData.offset) {
     add("timezone_parity", "FAIL", "mismatch main=" + mainTz + "(" + mainOffset + ") vs worker=" + workerData.tz + "(" + workerData.offset + ")");
-  } else if (EXPECTED_TZ && mainTz !== EXPECTED_TZ) {
-    add("timezone_parity", "FAIL", "expected tz=" + EXPECTED_TZ + " got=" + mainTz);
+  } else if (!tzOk) {
+    add("timezone_parity", "FAIL", "expected tz=" + EXPECTED_TZ + " got=" + mainTz + " (offset=" + mainOffset + ")");
   } else {
     add("timezone_parity", "PASS", "main=worker=" + mainTz + " (offset=" + mainOffset + ")");
   }
 
   const mainLang = navigator.language || "";
   const mainIntlLocale = Intl.NumberFormat().resolvedOptions().locale || "";
+  const mainPrefix = mainLang.split("-")[0].toLowerCase();
+  const intlPrefix = mainIntlLocale.split("-")[0].toLowerCase();
   if (!workerData) {
     add("locale_parity", "WARN", "main lang=" + mainLang + " intl=" + mainIntlLocale + " (worker unavailable)");
   } else if (mainLang !== workerData.language || mainIntlLocale !== workerData.locale) {
     add("locale_parity", "FAIL", "mismatch main=" + mainLang + "/" + mainIntlLocale + " vs worker=" + workerData.language + "/" + workerData.locale);
-  } else if (EXPECTED_LOCALE && !mainLang.toLowerCase().startsWith(EXPECTED_LOCALE.split("-")[0].toLowerCase())) {
+  } else if (mainPrefix !== intlPrefix) {
+    add("locale_parity", "FAIL", "main lang=" + mainLang + " vs Intl=" + mainIntlLocale);
+  } else if (EXPECTED_LOCALE && mainPrefix !== EXPECTED_LOCALE.split("-")[0].toLowerCase()) {
     add("locale_parity", "FAIL", "expected locale=" + EXPECTED_LOCALE + " got=" + mainLang);
   } else {
     add("locale_parity", "PASS", "main=worker lang=" + mainLang + " intl=" + mainIntlLocale);
+  }
+
+  if (!workerData) {
+    add("worker_full_parity", "WARN", "worker unavailable");
+  } else {
+    const diffs = [];
+    if (navigator.userAgent !== workerData.userAgent) diffs.push("userAgent");
+    if ((navigator.platform || "") !== workerData.platform) diffs.push("platform");
+    if ((navigator.hardwareConcurrency || 0) !== workerData.hardwareConcurrency) diffs.push("hardwareConcurrency");
+    if (mainLang !== workerData.language) diffs.push("language");
+    if (mainTz !== workerData.tz) diffs.push("timeZone");
+    if (mainOffset !== workerData.offset) diffs.push("timezoneOffset");
+    if (mainIntlLocale !== workerData.locale) diffs.push("intlLocale");
+    if (diffs.length > 0) {
+      add("worker_full_parity", "FAIL", "mismatch: " + diffs.join(", "));
+    } else {
+      add("worker_full_parity", "PASS", "main=worker across 7 properties");
+    }
+  }
+
+  // HTTP header vs JS parity
+  try {
+    const hr = await fetch("/headers");
+    const h = await hr.json();
+    const hIssues = [];
+    if (h.user_agent !== navigator.userAgent) hIssues.push("UA mismatch");
+    if (h.accept_language && !h.accept_language.toLowerCase().startsWith(mainPrefix)) hIssues.push("Accept-Language=" + h.accept_language);
+    if (h.sec_ch_ua) hIssues.push("Sec-CH-UA=" + h.sec_ch_ua);
+    if (hIssues.length > 0) {
+      add("header_js_parity", "FAIL", hIssues.join(", "));
+    } else {
+      add("header_js_parity", "PASS", "UA/Accept-Language match, Sec-CH-UA empty");
+    }
+  } catch (e) {
+    add("header_js_parity", "WARN", "headers endpoint unavailable");
   }
 
   // 4. Gecko traits
@@ -229,13 +274,45 @@
   }
 
   let webglInfo = "disabled";
+  let webglLeaked = false;
   try {
     const c = document.createElement("canvas");
     const gl = c.getContext("webgl") || c.getContext("experimental-webgl");
     if (gl) {
-      webglInfo = gl.getParameter(gl.VENDOR) + " | " + gl.getParameter(gl.RENDERER);
+      let info = gl.getParameter(gl.VENDOR) + " | " + gl.getParameter(gl.RENDERER);
+      const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+      if (dbg) {
+        info += " | " + gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
+      }
+      webglInfo = info;
+      webglLeaked = /nvidia|geforce|rtx|gtx|radeon|amd|intel|angle|direct3d|apple m/i.test(info);
     }
   } catch (_) {}
+  if (webglLeaked) {
+    add("webgl_spoof", "FAIL", "hardware GPU exposed: " + webglInfo);
+  } else {
+    add("webgl_spoof", "PASS", webglInfo);
+  }
+
+  // Font visibility probe
+  const testFonts = ["Segoe UI", "Calibri", "Cambria", "Consolas", "B Nazanin", "Tahoma"];
+  let hiddenFonts = 0;
+  try {
+    const probeSpan = document.createElement("span");
+    probeSpan.textContent = "mmmmmmmmmmlli";
+    probeSpan.style.fontSize = "72px";
+    probeSpan.style.position = "absolute";
+    probeSpan.style.left = "-9999px";
+    document.body.appendChild(probeSpan);
+    probeSpan.style.fontFamily = "monospace";
+    const baseW = probeSpan.offsetWidth;
+    for (const f of testFonts) {
+      probeSpan.style.fontFamily = "'" + f + "', monospace";
+      if (probeSpan.offsetWidth === baseW) hiddenFonts++;
+    }
+    probeSpan.remove();
+  } catch (_) {}
+  add("font_visibility", hiddenFonts > 0 ? "PASS" : "WARN", hiddenFonts + "/" + testFonts.length + " non-base OS fonts hidden");
 
   let audioInfo = "disabled";
   try {

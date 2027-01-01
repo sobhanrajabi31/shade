@@ -55,6 +55,21 @@ class TestStealthHarnessAndMcp(unittest.TestCase):
             self.assertIn("worker-src blob:", r_get)
             self.assertIn("S·H·A·D·E Stealth Audit Harness", r_get)
 
+            r_hdr = _raw_http(
+                port,
+                "GET",
+                "/headers",
+                {
+                    "Host": f"127.0.0.1:{port}",
+                    "User-Agent": "TestGecko/153",
+                    "Accept-Language": "en-US,en;q=0.9",
+                },
+            )
+            self.assertTrue(r_hdr.startswith("HTTP/1.1 200"))
+            hdr_body = json.loads(r_hdr.split("\r\n\r\n", 1)[1])
+            self.assertEqual(hdr_body["user_agent"], "TestGecko/153")
+            self.assertEqual(hdr_body["accept_language"], "en-US,en;q=0.9")
+
             payload = json.dumps({"ok": True, "checks": []}).encode("utf-8")
             self.assertTrue(
                 _raw_http(port, "POST", "/report", {"Host": f"127.0.0.1:{port}"}, payload).startswith("HTTP/1.1 403")
@@ -114,6 +129,9 @@ class TestStealthHarnessAndMcp(unittest.TestCase):
         self.assertIn('user_pref("network.proxy.no_proxies_on", "127.0.0.1:9999");', ujs)
         self.assertIn('user_pref("media.peerconnection.enabled", false);', ujs)
         self.assertIn('user_pref("privacy.fingerprintingProtection", true);', ujs)
+        self.assertIn('user_pref("privacy.spoof_english", 2);', ujs)
+        self.assertIn('user_pref("layout.css.font-visibility.private", 1);', ujs)
+        self.assertIn('user_pref("webgl.enable-debug-renderer-info", false);', ujs)
         self.assertIn('user_pref("security.OCSP.enabled", 0);', ujs)
 
     def test_verify_zero_trace_detects_and_clears(self):

@@ -257,6 +257,13 @@ mod tests {
         assert!(js.contains("extensions.systemAddon.update.enabled\", false"));
         assert!(js.contains("browser.safebrowsing.provider.mozilla.updateURL\", \"\""));
         assert!(js.contains("security.OCSP.enabled\", 0"));
+        assert!(js.contains("privacy.spoof_english\", 2"));
+        assert!(js.contains("intl.regional_prefs.use_os_locales\", false"));
+        assert!(js.contains("layout.css.font-visibility.private\", 1"));
+        assert!(js.contains("webgl.enable-debug-renderer-info\", false"));
+        assert!(js.contains("dom.network.enabled\", false"));
+        assert!(js.contains("network.cookie.cookieBehavior\", 5"));
+        assert!(js.contains("privacy.partition.network_state\", true"));
         let css = chrome::render_user_chrome_css();
         assert!(css.contains("#reader-mode-button"));
         assert!(css.contains("#context-take-screenshot"));
@@ -264,6 +271,30 @@ mod tests {
         let content_css = chrome::render_user_content_css();
         assert!(content_css.contains("#category-sync"));
         assert!(content_css.contains("#connectionGroup"));
+    }
+
+    #[test]
+    fn fpp_overrides_locks_utc_on_windows_and_preserves_tz_on_linux() {
+        let geo = GeoProfile {
+            country_code: "DE".to_string(),
+            city: "Berlin".to_string(),
+            timezone: "Europe/Berlin".to_string(),
+            locale: "de-DE".to_string(),
+            accept_language: "de-DE,de;q=0.9".to_string(),
+            latitude: 52.52,
+            longitude: 13.405,
+            asn: None,
+            organization: None,
+            provider: "ip.sb".to_string(),
+        };
+        let win_p = synthesize_persona(&geo, OsFamily::Windows, WebRtcMode::Off, 11111);
+        let win_js = prefs::render_user_js(19080, &win_p);
+        assert!(win_js.contains("+AllTargets,-CSSPrefersColorScheme\""));
+        assert!(!win_js.contains("-JSDateTimeUTC"));
+
+        let lin_p = synthesize_persona(&geo, OsFamily::Linux, WebRtcMode::Off, 22222);
+        let lin_js = prefs::render_user_js(19080, &lin_p);
+        assert!(lin_js.contains("+AllTargets,-JSDateTimeUTC,-CSSPrefersColorScheme\""));
     }
 
     #[test]
