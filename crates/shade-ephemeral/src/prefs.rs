@@ -30,6 +30,8 @@ pub fn render_user_js(gateway_port: u16, persona: &Persona) -> String {
         "user_pref(\"network.proxy.socks_remote_dns\", true);".to_string(),
         "user_pref(\"network.proxy.allow_hijacking_localhost\", true);".to_string(),
         "user_pref(\"network.proxy.no_proxies_on\", \"\");".to_string(),
+        "user_pref(\"network.proxy.share_proxy_settings\", false);".to_string(),
+        "user_pref(\"network.proxy.failover_direct\", false);".to_string(),
         // Disable HTTP/3 (QUIC/UDP bypass risk), IPv6, and browser-native TRR DoH.
         "user_pref(\"network.http.http3.enabled\", false);".to_string(),
         "user_pref(\"network.dns.disableIPv6\", true);".to_string(),
@@ -53,7 +55,10 @@ pub fn render_user_js(gateway_port: u16, persona: &Persona) -> String {
         // Zero-trace storage and session state.
         "user_pref(\"browser.privatebrowsing.autostart\", true);".to_string(),
         "user_pref(\"browser.cache.disk.enable\", false);".to_string(),
-        "user_pref(\"browser.cache.memory.enable\", true);".to_string(),
+        "user_pref(\"browser.cache.memory.enable\", false);".to_string(),
+        "user_pref(\"browser.sessionhistory.max_total_viewers\", 0);".to_string(),
+        "user_pref(\"network.http.altsvc.enabled\", false);".to_string(),
+        "user_pref(\"network.http.altsvc.oe\", false);".to_string(),
         "user_pref(\"browser.sessionstore.resume_from_crash\", false);".to_string(),
         "user_pref(\"places.history.enabled\", false);".to_string(),
         "user_pref(\"browser.formfill.enable\", false);".to_string(),

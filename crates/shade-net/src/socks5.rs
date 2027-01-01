@@ -73,7 +73,11 @@ impl GatewayServer {
                     Err(_) => continue,
                 };
                 if !ks_bg.is_open() {
-                    let _ = stream.shutdown(Shutdown::Both);
+                    ks_bg.record_blocked();
+                    let cfg_rej = Arc::clone(&cfg);
+                    thread::spawn(move || {
+                        let _ = reject_frozen_client(stream, &cfg_rej);
+                    });
                     continue;
                 }
                 let ks = ks_bg.clone();
@@ -189,6 +193,7 @@ fn handle_client(
 
     // Check Kill-Switch before touching the network.
     if !kill_switch.is_open() {
+        kill_switch.record_blocked();
         let _ = send_reply(&mut client, 0x02);
         let _ = client.shutdown(Shutdown::Write);
         return Err(NetError::KillSwitchBlocked("gateway closed".to_string()));
@@ -312,6 +317,32 @@ fn read_target(client: &mut TcpStream, atyp: u8) -> Result<SocksTarget, NetError
             Err(NetError::Protocol(format!("unsupported SOCKS5 ATYP {other}")))
         }
     }
+}
+
+fn reject_frozen_client(mut client: TcpStream, config: &GatewayConfig) -> Result<(), NetError> {
+    let short = Duration::from_millis(500);
+    client.set_read_timeout(Some(short))?;
+    client.set_write_timeout(Some(short))?;
+
+    let mut header = [0u8; 2];
+    if client.read_exact(&mut header).is_ok() && header[0] == 0x05 {
+        let mut methods = vec![0u8; header[1] as usize];
+        let _ = client.read_exact(&mut methods);
+        if config.auth.is_some() {
+            let _ = client.write_all(&[0x05, 0x02]);
+        } else {
+            let _ = client.write_all(&[0x05, 0x00]);
+        }
+        let _ = client.flush();
+
+        let mut req_head = [0u8; 4];
+        if client.read_exact(&mut req_head).is_ok() && req_head[0] == 0x05 {
+            let _ = read_target(&mut client, req_head[3]);
+            let _ = send_reply(&mut client, 0x02);
+        }
+    }
+    let _ = client.shutdown(Shutdown::Write);
+    Ok(())
 }
 
 fn send_reply(client: &mut TcpStream, rep: u8) -> io::Result<()> {

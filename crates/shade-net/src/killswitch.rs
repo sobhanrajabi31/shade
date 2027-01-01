@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::net::{Shutdown, TcpStream};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use shade_core::KillSwitchState;
@@ -20,6 +20,7 @@ struct ActiveConnections {
 
 struct KillSwitchInner {
     state_flag: AtomicU8,
+    blocked_count: AtomicU64,
     state: RwLock<KillSwitchState>,
     active: Mutex<ActiveConnections>,
 }
@@ -36,6 +37,7 @@ impl KillSwitch {
         Self {
             inner: Arc::new(KillSwitchInner {
                 state_flag: AtomicU8::new(STATE_ARMED),
+                blocked_count: AtomicU64::new(0),
                 state: RwLock::new(KillSwitchState::Armed),
                 active: Mutex::new(ActiveConnections {
                     next_id: 1,
@@ -43,6 +45,14 @@ impl KillSwitch {
                 }),
             }),
         }
+    }
+
+    pub fn record_blocked(&self) -> u64 {
+        self.inner.blocked_count.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    pub fn blocked_count(&self) -> u64 {
+        self.inner.blocked_count.load(Ordering::Relaxed)
     }
 
     pub fn is_open(&self) -> bool {

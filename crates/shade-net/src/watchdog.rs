@@ -248,9 +248,7 @@ impl VpnWatchdog {
                         consecutive_failures = 0;
                         match &config.recovery_policy {
                             RecoveryPolicy::StrictIp => {
-                                if ks_bg.is_open() {
-                                    ks_bg.trip(format!("IP changed ({baseline_v4} -> {current})"));
-                                }
+                                ks_bg.trip(format!("IP changed ({baseline_v4} -> {current})"));
                             }
                             RecoveryPolicy::Blocklist { .. } => {
                                 let v6_leaked = config.fail_on_ipv6_leak
@@ -298,10 +296,11 @@ impl VpnWatchdog {
         });
 
         let os_watcher = if watch_proxy_flag {
-            spawn_os_proxy_watcher(trigger.clone())
+            spawn_os_proxy_watcher(trigger.clone(), kill_switch.clone())
         } else {
             None
         };
+        let route_watcher = spawn_os_route_watcher(trigger.clone(), kill_switch);
 
         Ok((
             baseline,
@@ -311,13 +310,14 @@ impl VpnWatchdog {
                 current_country,
                 thread: Some(thread),
                 os_watcher,
+                route_watcher,
             },
         ))
     }
 }
 
 #[cfg(target_os = "windows")]
-fn spawn_os_proxy_watcher(trigger: WatchdogTrigger) -> Option<JoinHandle<()>> {
+fn spawn_os_proxy_watcher(trigger: WatchdogTrigger, ks: KillSwitch) -> Option<JoinHandle<()>> {
     use std::ffi::c_void;
 
     const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as i32 as isize;
@@ -388,6 +388,7 @@ fn spawn_os_proxy_watcher(trigger: WatchdogTrigger) -> Option<JoinHandle<()>> {
                 }
                 let wait = unsafe { WaitForSingleObject(event, 500) };
                 if wait == WAIT_OBJECT_0 {
+                    ks.trip("OS system proxy changed — verifying...");
                     trigger.notify_network_change("OS system proxy settings changed");
                     break;
                 }
@@ -403,7 +404,88 @@ fn spawn_os_proxy_watcher(trigger: WatchdogTrigger) -> Option<JoinHandle<()>> {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn spawn_os_proxy_watcher(_trigger: WatchdogTrigger) -> Option<JoinHandle<()>> {
+fn spawn_os_proxy_watcher(_trigger: WatchdogTrigger, _ks: KillSwitch) -> Option<JoinHandle<()>> {
+    None
+}
+
+#[cfg(target_os = "windows")]
+#[repr(C)]
+struct Overlapped {
+    internal: usize,
+    internal_high: usize,
+    offset: u32,
+    offset_high: u32,
+    h_event: isize,
+}
+
+#[cfg(target_os = "windows")]
+fn spawn_os_route_watcher(trigger: WatchdogTrigger, ks: KillSwitch) -> Option<JoinHandle<()>> {
+    use std::ffi::c_void;
+
+    const ERROR_IO_PENDING: u32 = 997;
+    const WAIT_OBJECT_0: u32 = 0x0000_0000;
+
+    #[link(name = "iphlpapi")]
+    extern "system" {
+        fn NotifyRouteChange(handle: *mut isize, overlapped: *mut Overlapped) -> u32;
+        fn CancelIPChangeNotify(notify_overlapped: *const Overlapped) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateEventW(
+            lp_event_attributes: *const c_void,
+            b_manual_reset: i32,
+            b_initial_state: i32,
+            lp_name: *const u16,
+        ) -> isize;
+        fn WaitForSingleObject(h_handle: isize, dw_milliseconds: u32) -> u32;
+        fn CloseHandle(h_object: isize) -> i32;
+    }
+
+    let handle = thread::spawn(move || {
+        let event = unsafe { CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()) };
+        if event == 0 {
+            return;
+        }
+        while !trigger.is_stopped() {
+            let mut notify_handle: isize = 0;
+            let mut overlapped = Overlapped {
+                internal: 0,
+                internal_high: 0,
+                offset: 0,
+                offset_high: 0,
+                h_event: event,
+            };
+            let rc = unsafe { NotifyRouteChange(&mut notify_handle, &mut overlapped) };
+            if rc != 0 && rc != ERROR_IO_PENDING {
+                break;
+            }
+            loop {
+                if trigger.is_stopped() {
+                    unsafe {
+                        CancelIPChangeNotify(&overlapped);
+                    }
+                    break;
+                }
+                let wait = unsafe { WaitForSingleObject(event, 250) };
+                if wait == WAIT_OBJECT_0 {
+                    ks.trip("network route changed — verifying...");
+                    trigger.notify_network_change("network route changed — verifying...");
+                    thread::sleep(Duration::from_millis(200));
+                    break;
+                }
+            }
+        }
+        unsafe {
+            CloseHandle(event);
+        }
+    });
+    Some(handle)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn spawn_os_route_watcher(_trigger: WatchdogTrigger, _ks: KillSwitch) -> Option<JoinHandle<()>> {
     None
 }
 
@@ -413,6 +495,7 @@ pub struct WatchdogHandle {
     current_country: Arc<Mutex<Option<String>>>,
     thread: Option<JoinHandle<()>>,
     os_watcher: Option<JoinHandle<()>>,
+    route_watcher: Option<JoinHandle<()>>,
 }
 
 impl WatchdogHandle {
@@ -440,11 +523,24 @@ impl WatchdogHandle {
         if let Some(os_handle) = self.os_watcher.take() {
             let _ = os_handle.join();
         }
+        if let Some(route_handle) = self.route_watcher.take() {
+            let _ = route_handle.join();
+        }
     }
 }
 
 impl Drop for WatchdogHandle {
     fn drop(&mut self) {
         self.signal_and_join();
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod win_tests {
+    use super::Overlapped;
+
+    #[test]
+    fn win32_overlapped_struct_is_32_bytes() {
+        assert_eq!(std::mem::size_of::<Overlapped>(), 32);
     }
 }

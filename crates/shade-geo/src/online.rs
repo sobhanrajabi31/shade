@@ -192,6 +192,8 @@ impl OnlineGeoClient {
             .timeout_connect(timeout)
             .timeout_read(timeout)
             .timeout_write(timeout)
+            .max_idle_connections(0)
+            .max_idle_connections_per_host(0)
             .redirects(0);
 
         if let NetworkMode::UpstreamProxy(url) = mode {
@@ -216,6 +218,7 @@ impl OnlineGeoClient {
             .agent
             .get(url)
             .set("Accept", "application/json")
+            .set("Connection", "close")
             .call()
             .map_err(|err| GeoError::Network(format!("request to {url} failed: {err}")))?;
 

@@ -507,37 +507,50 @@ fn run_launch(
 
     ui::print_ok("status:", "Ghost Browser running (zero-trace · Kill-Switch active)");
     let mut exit_code = 0;
-    let mut was_open = true;
+    let mut last_state = KillSwitchState::Open;
     let mut last_country = geo.country_code.clone();
+    let mut last_blocked = 0u64;
     loop {
-        let open_now = ks.is_open();
-        if was_open && !open_now {
-            let reason = match ks.state() {
-                KillSwitchState::Tripped { reason } => reason,
-                other => format!("{other:?}"),
-            };
-            if kill_on_trip {
-                ui::print_fail("kill_switch:", &format!("{reason} — terminating browser"));
-                running.terminate();
-                exit_code = 3;
-                break;
-            }
-            ui::print_fail(
-                "kill_switch:",
-                &format!("FROZEN ({reason}) — browser kept open, waiting for recovery..."),
-            );
-            was_open = false;
-        } else if !was_open && open_now {
-            ui::print_ok("kill_switch:", "RECOVERED — traffic resumed");
-            was_open = true;
-            if let Some(cc) = watchdog.current_country() {
-                if !cc.eq_ignore_ascii_case(&last_country) {
-                    ui::print_warn(
-                        "country:",
-                        &format!("active IP moved to {cc} (browser TZ/locale still matches {last_country})"),
+        let cur_state = ks.state();
+        if cur_state != last_state {
+            match &cur_state {
+                KillSwitchState::Tripped { reason } => {
+                    if kill_on_trip {
+                        ui::print_fail("kill_switch:", &format!("{reason} — terminating browser"));
+                        running.terminate();
+                        exit_code = 3;
+                        break;
+                    }
+                    ui::print_fail(
+                        "kill_switch:",
+                        &format!("FROZEN ({reason}) — all browser traffic blocked, waiting for recovery..."),
                     );
-                    last_country = cc;
                 }
+                KillSwitchState::Open => {
+                    ui::print_ok("kill_switch:", "RECOVERED — traffic resumed");
+                    if let Some(cc) = watchdog.current_country() {
+                        if !cc.eq_ignore_ascii_case(&last_country) {
+                            ui::print_warn(
+                                "country:",
+                                &format!("active IP moved to {cc} (browser TZ/locale still matches {last_country})"),
+                            );
+                            last_country = cc;
+                        }
+                    }
+                }
+                KillSwitchState::Armed => {}
+            }
+            last_state = cur_state;
+        }
+
+        if !ks.is_open() {
+            let blocked_now = ks.blocked_count();
+            if blocked_now > last_blocked {
+                last_blocked = blocked_now;
+                ui::print_warn(
+                    "gateway:",
+                    &format!("blocked browser request(s) while frozen (total: {last_blocked})"),
+                );
             }
         }
 
