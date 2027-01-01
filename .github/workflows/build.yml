@@ -128,6 +128,16 @@ jobs:
           --workspace
           --target ${{ matrix.target }}
 
+      - name: Run QA harness unit tests (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: python3 -m unittest discover -s tools/shade-qa-mcp/tests -v
+
+      - name: Run QA harness unit tests (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: python -m unittest discover -s tools/shade-qa-mcp/tests -v
+
       - name: Build release
         run: >
           cargo build

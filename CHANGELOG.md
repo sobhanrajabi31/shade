@@ -2,6 +2,18 @@
 
 All notable changes to S·H·A·D·E follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2027-01-01
+
+### Highlights
+
+- **Offline Stealth Audit Harness:** Adds a local dark diagnostic page that checks WebRTC, timezone and language parity between main thread and workers, stripped APIs, and fingerprint baseline without contacting external sites.
+- **Automated QA MCP Server:** Adds a zero-dependency local QA toolset to audit the binary, SOCKS5 anti-leak rules, headless browser stealth posture, and zero-trace cleanup.
+
+### Technical Changes
+
+- **Offline stealth harness (`tools/stealth-harness/`):** Add token-locked `ThreadingHTTPServer` (`server.py`, `127.0.0.1:0`, `Host`/`Origin`/constant-time token checks, `worker-src blob:` CSP) and self-contained `index.html` auditing WebRTC, Main vs Worker TZ/locale parity, Gecko traits, surface reduction, Canvas/WebGL/Audio/ClientRects baseline, and storage.
+- **QA audit engine & MCP server (`tools/shade-qa-mcp/`):** Add `std`-only `audit.py` (`extract_user_js_from_prefs_rs`, `inspect_binary`, `audit_socks5_gateway`, `run_stealth_audit`, `verify_zero_trace`, `run_full_audit`), stdio JSON-RPC 2.0 `server.py`, `README.md`, and offline `unittest` suite wired into `.github/workflows/build.yml`.
+
 ## [0.3.0] - 2027-01-01
 
 ### Highlights

@@ -74,11 +74,13 @@ No packet leaves the engine until `shade-core` verifies egress IP, resolves RAM-
 ### `shade-cli` (Interactive Console & CLI)
 - Win32 UTF-8 + VT100 TrueColor init (`SetConsoleOutputCP(65001)`, `ENABLE_VIRTUAL_TERMINAL_PROCESSING`), 3D banner, dedicated sub-screens (`ui::enter_screen`), live progress bar, aligned `SLATE` labels (`ui::print_fail`), and Linux GUI double-click terminal auto-launch (`SHADE_IN_TERMINAL=1`).
 
-### Planned Subsystems (Phase 2–6)
-- `shade-identity`: `Intl`/`Date` timezone, `navigator.languages`, `Accept-Language`, and jittered Geolocation aligned to egress IP (`CAMOU_CONFIG_*` -> `SHADE_CONFIG`).
-- `shade-ephemeral`: disposable profile (`/dev/shm` on Linux; isolated temp dir on Windows/macOS) + `Burn` shredder.
-- `shade-ui`: Gecko `userChrome.css`, `policies.json`, token-authenticated localhost WS HUD pill.
-- `shade-qa-mcp` & `stealth-harness`: local Python MCP + offline leak/fingerprint test suite.
+### `shade-qa-mcp` & `stealth-harness` (`tools/`)
+- Zero-dependency Python 3 offline stealth audit server (`tools/stealth-harness/`) measuring WebRTC, Main vs Worker timezone/locale parity, Gecko traits, API surface reduction, and Canvas/WebGL/Audio/ClientRects baselines.
+- Stdio JSON-RPC 2.0 MCP server (`tools/shade-qa-mcp/server.py`) and CLI engine (`audit.py`) exposing `inspect_binary`, `audit_socks5_gateway`, `run_stealth_audit`, `verify_zero_trace`, `extract_user_js`, and `run_full_audit`.
+
+### Planned Subsystems (Phase 5–6)
+- Deep anti-detect hardening (Worker/ServiceWorker parity, `ClientRects`, WebGL/Audio consistency, font allowlist).
+- Custom Firefox ESR Engine build pipeline (Phase 6).
 
 ## Repository Layout
 
@@ -104,6 +106,9 @@ shade/
 ├── docs/
 │   ├── ARCHITECTURE.md
 │   └── ROADMAP.md
+├── tools/
+│   ├── stealth-harness/          # Offline token-locked browser stealth audit
+│   └── shade-qa-mcp/             # Zero-dep stdio MCP server & QA engine
 ├── scripts/
 │   ├── build_pages.py            # Zero-dep GitHub Pages builder
 │   └── render_release_notes.py   # Two-Audience Release notes & tag generator

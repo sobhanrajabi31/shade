@@ -36,6 +36,11 @@ Public repository (`MPL-2.0`). 100% cloud builds on GitHub Actions. Primary egre
 - [x] Hybrid event-driven watchdog (`NotifyRouteChange` + `RegNotifyChangeKeyValue`) with Soft-Freeze (`StrictIp` / `Blocklist`) and RFC 1928 `REP=0x02`
 - [x] `shade launch` CLI command and interactive menu `[1] Launch Ghost Browser`
 
+### Phase 3 (`shade-qa-mcp` & Audit Harness — `v0.4.0-test`)
+- [x] `tools/stealth-harness/` offline token-locked audit page (WebRTC, Main vs Worker TZ/locale parity, Gecko traits, surface reduction, fingerprint baseline)
+- [x] `tools/shade-qa-mcp/audit.py` reusable CLI/audit engine and `server.py` zero-dependency stdio MCP server
+- [x] Offline `unittest` suite wired into `.github/workflows/build.yml`
+
 ### Phase 4 (Live Ghost UI & Burn Control — `v0.3.0`)
 - [x] `shade-hud` token-locked localhost server (`GET /`, `/killswitch`, `/api/status`, `POST /api/burn`, `POST /api/close`)
 - [x] Scoped `network.proxy.no_proxies_on` bypass strictly for `127.0.0.1:<hud_port>`
