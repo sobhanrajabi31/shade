@@ -36,12 +36,12 @@ Public repository (`MPL-2.0`). 100% cloud builds on GitHub Actions. Primary egre
 - [x] Hybrid event-driven watchdog (`NotifyRouteChange` + `RegNotifyChangeKeyValue`) with Soft-Freeze (`StrictIp` / `Blocklist`) and RFC 1928 `REP=0x02`
 - [x] `shade launch` CLI command and interactive menu `[1] Launch Ghost Browser`
 
-### Phase 3 (`shade-qa-mcp` & Audit Harness — `v0.4.0-test`)
+### Phase 3 (`shade-qa-mcp` & Audit Harness — `v0.4.0`)
 - [x] `tools/stealth-harness/` offline token-locked audit page (WebRTC, Main vs Worker TZ/locale parity, Gecko traits, surface reduction, fingerprint baseline)
 - [x] `tools/shade-qa-mcp/audit.py` reusable CLI/audit engine and `server.py` zero-dependency stdio MCP server
 - [x] Offline `unittest` suite wired into `.github/workflows/build.yml`
 
-### Phase 5 (Deep Anti-Detect Hardening — `v0.4.0-test`)
+### Phase 5 (Deep Anti-Detect Hardening — `v0.4.0`)
 - [x] OS-aware FPP timezone sealing on Windows (`Atlantic/Reykjavik` UTC+0, zero OS timezone leak)
 - [x] Uniform `en-US` `navigator.language` / `Intl` / `Accept-Language` parity (`privacy.spoof_english = 2`)
 - [x] Strict font visibility (`1`), `webgl.enable-debug-renderer-info = false`, Total Cookie Protection (`5`), and network partitioning
