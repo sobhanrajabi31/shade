@@ -2,6 +2,20 @@
 
 All notable changes to S·H·A·D·E follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2027-01-01
+
+### Highlights
+
+- **Offline Stealth Audit Harness:** Adds a local dark diagnostic page that checks WebRTC, timezone and language parity between main thread and workers, stripped APIs, and fingerprint baseline without contacting external sites.
+- **Automated QA MCP Server:** Adds a zero-dependency local QA toolset to audit the binary, SOCKS5 anti-leak rules, headless browser stealth posture, and zero-trace cleanup.
+- **Deep Anti-Detect Hardening:** Seals the Windows real-timezone leak, aligns language and Intl settings across tabs, workers, and HTTP headers, hides non-base OS fonts, scrubs hardware GPU info, and enables full network/cookie partitioning.
+
+### Technical Changes
+
+- **Offline stealth harness (`tools/stealth-harness/`):** Add token-locked `ThreadingHTTPServer` (`server.py`, `127.0.0.1:0`, `Host`/`Origin`/constant-time token checks, `worker-src blob:` CSP) and self-contained `index.html` auditing WebRTC, Main vs Worker TZ/locale parity, Gecko traits, surface reduction, Canvas/WebGL/Audio/ClientRects baseline, and storage.
+- **QA audit engine & MCP server (`tools/shade-qa-mcp/`):** Add `std`-only `audit.py` (`extract_user_js_from_prefs_rs`, `inspect_binary`, `audit_socks5_gateway`, `run_stealth_audit`, `verify_zero_trace`, `run_full_audit`), stdio JSON-RPC 2.0 `server.py`, `README.md`, and offline `unittest` suite wired into `.github/workflows/build.yml`.
+- **Deep anti-detect hardening (`crates/shade-ephemeral/src/{prefs,lib}.rs`, `tools/stealth-harness/`):** Make `privacy.fingerprintingProtection.overrides` OS-aware (drop `-JSDateTimeUTC` on Windows to stop leaking OS timezone), enforce uniform `en-US` locale/`Intl` with `privacy.spoof_english = 2`, enable strict font visibility (`1`), disable `webgl.enable-debug-renderer-info` and `dom.network.enabled`, enable Total Cookie Protection (`cookieBehavior = 5`) and network partitioning, and expand `stealth-harness` with `worker_full_parity`, `header_js_parity`, `webgl_spoof`, and `font_visibility` (`13/13 PASS` live on Firefox 153 ESR).
+
 ## [0.3.0] - 2027-01-01
 
 ### Highlights

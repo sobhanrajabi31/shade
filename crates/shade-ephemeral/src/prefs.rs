@@ -1,6 +1,6 @@
 //! Hardened Firefox / Gecko `user.js` generator for zero-trace ephemeral sessions.
 
-use shade_identity::{Persona, WebRtcMode};
+use shade_identity::{OsFamily, Persona, WebRtcMode};
 
 fn js_str(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
@@ -25,6 +25,10 @@ pub fn render_user_js(gateway_port: u16, persona: &Persona) -> String {
 
 /// Render `user.js` with an optional narrow `no_proxies_on` bypass ONLY for `127.0.0.1:<hud_port>`.
 pub fn render_user_js_with_hud(gateway_port: u16, hud_port: Option<u16>, persona: &Persona) -> String {
+    let fpp_overrides = match persona.os {
+        OsFamily::Windows => "+AllTargets,-CSSPrefersColorScheme",
+        OsFamily::Linux | OsFamily::MacOs => "+AllTargets,-JSDateTimeUTC,-CSSPrefersColorScheme",
+    };
     let no_proxies_on = match hud_port {
         Some(p) => format!("127.0.0.1:{p}"),
         None => String::new(),
@@ -81,9 +85,10 @@ pub fn render_user_js_with_hud(gateway_port: u16, hud_port: Option<u16>, persona
         "user_pref(\"app.shield.optoutstudies.enabled\", false);".to_string(),
         "user_pref(\"browser.discovery.enabled\", false);".to_string(),
         "user_pref(\"app.update.enabled\", false);".to_string(),
-        // Locale matched to active egress GeoIP profile.
-        format!("user_pref(\"intl.accept_languages\", {});", js_str(&persona.accept_language)),
-        format!("user_pref(\"intl.locale.requested\", {});", js_str(&persona.locale)),
+        // Uniform en-US locale matching stock Firefox ESR Intl/app locale (zero HTTP/JS/Intl mismatch).
+        "user_pref(\"intl.accept_languages\", \"en-US, en\");".to_string(),
+        "user_pref(\"intl.locale.requested\", \"en-US\");".to_string(),
+        "user_pref(\"privacy.spoof_english\", 2);".to_string(),
         // Allow future Ghost UI chrome stylesheets.
         "user_pref(\"toolkit.legacyUserProfileCustomizations.stylesheets\", true);".to_string(),
         // Skip first-run welcome, Terms of Use modal, and telemetry prompts.
@@ -101,10 +106,29 @@ pub fn render_user_js_with_hud(gateway_port: u16, hud_port: Option<u16>, persona
         // Dark Ghost UI palette defaults.
         "user_pref(\"ui.systemUsesDarkTheme\", 1);".to_string(),
         "user_pref(\"layout.css.prefers-color-scheme.content-override\", 0);".to_string(),
-        // Native Gecko C++ Fingerprinting Protection (keep IP-matched TZ & dark theme).
+        // Native Gecko C++ Fingerprinting Protection (Windows locks UTC since MSVC ignores TZ env).
         "user_pref(\"privacy.fingerprintingProtection\", true);".to_string(),
         "user_pref(\"privacy.fingerprintingProtection.pbmode\", true);".to_string(),
-        "user_pref(\"privacy.fingerprintingProtection.overrides\", \"+AllTargets,-JSDateTimeUTC,-CSSPrefersColorScheme\");".to_string(),
+        format!(
+            "user_pref(\"privacy.fingerprintingProtection.overrides\", {});",
+            js_str(fpp_overrides)
+        ),
+        // Phase 5: font allowlist, WebGL debug scrub, network partitioning, and OS-locale seal.
+        "user_pref(\"intl.regional_prefs.use_os_locales\", false);".to_string(),
+        "user_pref(\"javascript.use_us_english_locale\", true);".to_string(),
+        "user_pref(\"layout.css.font-visibility.private\", 1);".to_string(),
+        "user_pref(\"layout.css.font-visibility.standard\", 1);".to_string(),
+        "user_pref(\"layout.css.font-visibility.trackingprotection\", 1);".to_string(),
+        "user_pref(\"layout.css.font-visibility.resistFingerprinting\", 1);".to_string(),
+        "user_pref(\"gfx.font_rendering.opentype_svg.enabled\", false);".to_string(),
+        "user_pref(\"webgl.enable-debug-renderer-info\", false);".to_string(),
+        "user_pref(\"dom.network.enabled\", false);".to_string(),
+        "user_pref(\"network.cookie.cookieBehavior\", 5);".to_string(),
+        "user_pref(\"privacy.partition.network_state\", true);".to_string(),
+        "user_pref(\"privacy.partition.always_partition_third_party_non_cookie_storage\", true);".to_string(),
+        "user_pref(\"network.http.referer.XOriginTrimmingPolicy\", 2);".to_string(),
+        "user_pref(\"privacy.globalprivacycontrol.enabled\", true);".to_string(),
+        "user_pref(\"privacy.donottrackheader.enabled\", false);".to_string(),
         // Strip Mozilla/Google cloud services, AI/ML, translations, Safe Browsing, Push, and Pocket/Relay.
         "user_pref(\"browser.ml.enable\", false);".to_string(),
         "user_pref(\"browser.ml.chat.enabled\", false);".to_string(),
