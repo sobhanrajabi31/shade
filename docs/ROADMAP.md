@@ -29,14 +29,16 @@ Public repository (`MPL-2.0`). 100% cloud builds on GitHub Actions. Primary egre
 - [x] Linux GUI double-click terminal auto-launch (`SHADE_IN_TERMINAL=1`) and neutral aligned labels (`ui::print_fail`)
 - [x] Two-Audience `concise-release-docs` skill, `scripts/render_release_notes.py`, `README.fa.md`, issue templates, `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`
 
-### Phase 2 (Ghost Browser MVP — `v0.2.0-test`)
+### Phase 2 (Ghost Browser MVP — `v0.2.0`)
 - [x] `shade-identity` (`Persona`, city-radius jitter, `shade.config.json` & `CAMOU_CONFIG_*` chunking)
 - [x] `shade-ephemeral` (hardened `user.js`, dark Ghost UI CSS, C++ FPP, `/dev/shm` / temp root, zero-overwrite `burn()`, stale cleanup)
 - [x] `shade-engine` (portable Firefox ESR / Camoufox discovery, `-wait-for-browser` + Win32 Job Object, `TZ` + `SHADE_CONFIG_PATH`)
 - [x] Hybrid event-driven watchdog (`NotifyRouteChange` + `RegNotifyChangeKeyValue`) with Soft-Freeze (`StrictIp` / `Blocklist`) and RFC 1928 `REP=0x02`
 - [x] `shade launch` CLI command and interactive menu `[1] Launch Ghost Browser`
 
-### Phase 4 (Live Ghost UI & Burn Control — `v0.3.0-test`)
+### Phase 4 (Live Ghost UI & Burn Control — `v0.3.0`)
 - [x] `shade-hud` token-locked localhost server (`GET /`, `/killswitch`, `/api/status`, `POST /api/burn`, `POST /api/close`)
 - [x] Scoped `network.proxy.no_proxies_on` bypass strictly for `127.0.0.1:<hud_port>`
 - [x] One-click `Burn & New Session` auto-relaunch loop in `shade launch`
+- [x] Windows Zero-Trace burn reliability (Job Object drain wait + retry loop with readonly-flag clearing)
+- [x] Radio-silence Gecko profile & gateway Mozilla background noise sinkhole (no `blocked_count` pollution)

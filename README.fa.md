@@ -1,6 +1,6 @@
 <div align="center">
 
-# S·H·A·D·E `v0.1.1`
+# S·H·A·D·E `v0.3.0`
 
 **Stealth Hardened Anti-Detect Engine**
 
@@ -29,6 +29,7 @@
 - **تشخیص هوشمند IPv6 و مسدودسازی نشت:** تفکیک IPv6 هم‌کشور داخل تونل از نشت واقعی، همراه با بستن `loopback`، `RFC1918`، `CGNAT`، `link-local`، `multicast`، IPv6 داخل گیت‌وی و حملات DNS Rebinding (`REP=0x02`).
 - **GeoIP آنلاین در حافظه (RAM-only) و ASN:** دریافت کشور، شهر، منطقه زمانی، زبان و ASN/سازمان از `api.ip.sb` (با Fallback روی `ipwho.is`) بدون ذخیره هیچ فایل `.mmdb` روی دیسک.
 - **مرورگر Ghost بدون ردپا (`shade launch`):** اجرای Firefox ESR پرتابل در پروفایل موقت با Ghost UI تاریک فوق‌مینیمال، محافظت بومی C++ (`FPP`) و حذف سرویس‌های اضافی موزیلا در لحظه اجرا.
+- **داشبورد زنده Ghost HUD و دکمه یک‌کلیک Burn:** صفحه کنترل محلی با احراز هویت توکنی که وضعیت لحظه‌ای Kill-Switch و شمارنده درخواست‌های مسدودشده را نمایش می‌دهد، با ری‌لانچ فوری `Burn & New Session` و مسدودسازی بی‌صدای ترافیک پس‌زمینه موزیلا.
 
 ## معماری و نقشه راه
 
@@ -74,7 +75,7 @@ shade gateway [--port <u16>] [--proxy <url>] [--direct-tunnel] [--interval <secs
 
 ## محدودیت‌های فعلی
 
-- نسخه `v0.2.0-test` مرورگر Ghost را روی Firefox ESR / Gecko رسمی بدون تغییر باینری (`user.js` + `userChrome.css` + FPP بومی C++) اجرا می‌کند؛ پچ‌های اختصاصی C++ مربوط به فاز ۶ هستند.
+- نسخه `v0.3.0` مرورگر Ghost را روی Firefox ESR / Gecko رسمی بدون تغییر باینری (`user.js` + `userChrome.css` + FPP بومی C++ + Ghost HUD زنده) اجرا می‌کند؛ پچ‌های اختصاصی C++ مربوط به فاز ۶ هستند.
 - بسته‌های macOS امضای ad-hoc دارند.
 - مرورگر نمی‌تواند اعتبار ASN یا دیتاسنتری بودن IP سرور VPN را تغییر دهد.
 

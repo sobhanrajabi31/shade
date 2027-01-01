@@ -1,6 +1,6 @@
 <div align="center">
 
-# S·H·A·D·E `v0.1.1`
+# S·H·A·D·E `v0.3.0`
 
 **Stealth Hardened Anti-Detect Engine**
 
@@ -27,6 +27,7 @@ Browsers leak hardware, locale, timezone, DNS, and WebRTC signals that link sess
 - **Smart IPv6 & anti-leak policy:** Distinguishes tunneled dual-stack IPv6 from real country-mismatch leaks, while blocking loopback, RFC1918, CGNAT, link-local, multicast, IPv6 inside the gateway, and DNS rebinding (`REP=0x02`).
 - **Online RAM-only GeoIP & ASN lookup:** Queries `api.ip.sb` (with `ipwho.is` fallback) in memory for country, city, timezone, locale, and ASN/organization — zero `.mmdb` files written to disk.
 - **Zero-trace Ghost Browser (`shade launch`):** Launches portable Firefox ESR inside a wiped ephemeral profile with dark minimal Ghost UI, Gecko C++ Fingerprinting Protection (`FPP`), and runtime stripping of unnecessary Mozilla/cloud features.
+- **Live Ghost HUD & one-click Burn:** Token-authenticated localhost dashboard showing real-time Kill-Switch status and blocked request count, with one-click `Burn & New Session` relaunch and silent Mozilla background noise sinkhole.
 
 ## Architecture & Roadmap
 
@@ -79,7 +80,7 @@ cargo build --release --workspace
 
 ## Limitations
 
-- `v0.2.0-test` runs the Ghost Browser MVP on top of unmodified portable Firefox ESR / Gecko (`user.js` + `userChrome.css` + native C++ FPP); custom C++ engine patches remain planned for Phase 6.
+- `v0.3.0` runs the Ghost Browser on top of unmodified portable Firefox ESR / Gecko (`user.js` + `userChrome.css` + native C++ FPP + live Ghost HUD); custom C++ engine patches remain planned for Phase 6.
 - macOS bundles are ad-hoc signed and not notarized.
 - A client browser cannot change the ASN/datacenter reputation of an upstream VPN server IP.
 
