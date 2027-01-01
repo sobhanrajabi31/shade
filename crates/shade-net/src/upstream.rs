@@ -148,7 +148,10 @@ fn connect_any(addrs: &[SocketAddr], timeout: Duration) -> Result<TcpStream, Net
     let mut last_err = None;
     for addr in addrs {
         match TcpStream::connect_timeout(addr, timeout) {
-            Ok(stream) => return Ok(stream),
+            Ok(stream) => {
+                let _ = stream.set_nodelay(true);
+                return Ok(stream);
+            }
             Err(err) => last_err = Some(err),
         }
     }

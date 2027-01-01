@@ -435,20 +435,24 @@ fn run_launch(
         ui::print_ok("egress_ipv4:", &baseline.ipv4.to_string());
         print_ipv6_status(&baseline.ipv6_status);
 
-        let geo_client = match OnlineGeoClient::new(&resolved.mode, Duration::from_secs(6)) {
-            Ok(c) => c,
-            Err(err) => {
-                ui::print_fail("geoip:", &err.to_string());
-                watchdog.stop();
-                break 'session 1;
-            }
-        };
-        let geo = match geo_client.lookup_ip(IpAddr::V4(baseline.ipv4)) {
-            Ok(g) => g,
-            Err(err) => {
-                ui::print_fail("geoip:", &err.to_string());
-                watchdog.stop();
-                break 'session 1;
+        let geo = if let Some(cached) = baseline.geo.clone() {
+            cached
+        } else {
+            let geo_client = match OnlineGeoClient::new(&resolved.mode, Duration::from_secs(6)) {
+                Ok(c) => c,
+                Err(err) => {
+                    ui::print_fail("geoip:", &err.to_string());
+                    watchdog.stop();
+                    break 'session 1;
+                }
+            };
+            match geo_client.lookup_ip(IpAddr::V4(baseline.ipv4)) {
+                Ok(g) => g,
+                Err(err) => {
+                    ui::print_fail("geoip:", &err.to_string());
+                    watchdog.stop();
+                    break 'session 1;
+                }
             }
         };
         ui::print_ok("timezone:", &geo.timezone);
@@ -456,6 +460,7 @@ fn run_launch(
 
         let resolver: Arc<dyn DnsResolver> =
             Arc::new(DohResolver::default_tunnel(Duration::from_secs(5)));
+        let resolver_ctrl = Arc::clone(&resolver);
         let gw = match GatewayServer::start(
             GatewayConfig {
                 bind_port: 0,
@@ -601,6 +606,7 @@ fn run_launch(
             if cur_state != last_state {
                 match &cur_state {
                     KillSwitchState::Tripped { reason } => {
+                        resolver_ctrl.clear_cache();
                         if kill_on_trip {
                             ui::print_fail("kill_switch:", &format!("{reason} — terminating browser"));
                             running.terminate();

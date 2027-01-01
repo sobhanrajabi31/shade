@@ -68,7 +68,12 @@ pub fn render_user_js_with_hud(gateway_port: u16, hud_port: Option<u16>, persona
         // Zero-trace storage and session state.
         "user_pref(\"browser.privatebrowsing.autostart\", true);".to_string(),
         "user_pref(\"browser.cache.disk.enable\", false);".to_string(),
-        "user_pref(\"browser.cache.memory.enable\", false);".to_string(),
+        // RAM-only capped memory cache (zero disk trace) with forced document revalidation
+        // so reloads while Kill-Switch is frozen still hit the gateway and fail closed.
+        "user_pref(\"browser.cache.memory.enable\", true);".to_string(),
+        "user_pref(\"browser.cache.memory.capacity\", 65536);".to_string(),
+        "user_pref(\"browser.cache.memory.max_entry_size\", 5120);".to_string(),
+        "user_pref(\"browser.cache.check_doc_frequency\", 1);".to_string(),
         "user_pref(\"browser.sessionhistory.max_total_viewers\", 0);".to_string(),
         "user_pref(\"network.http.altsvc.enabled\", false);".to_string(),
         "user_pref(\"network.http.altsvc.oe\", false);".to_string(),
@@ -250,6 +255,19 @@ pub fn render_user_js_with_hud(gateway_port: u16, hud_port: Option<u16>, persona
         "user_pref(\"browser.uitour.url\", \"\");".to_string(),
         "user_pref(\"extensions.webcompat-reporter.enabled\", false);".to_string(),
         "user_pref(\"security.OCSP.enabled\", 0);".to_string(),
+        // Performance & low-RAM tuning (proxy concurrency, capped content processes, image/media RAM caps).
+        "user_pref(\"network.http.http2.enabled\", true);".to_string(),
+        "user_pref(\"network.http.max-persistent-connections-per-proxy\", 96);".to_string(),
+        "user_pref(\"network.http.max-persistent-connections-per-server\", 8);".to_string(),
+        "user_pref(\"dom.ipc.processCount\", 4);".to_string(),
+        "user_pref(\"dom.ipc.processCount.webIsolated\", 2);".to_string(),
+        "user_pref(\"browser.tabs.unloadOnLowMemory\", true);".to_string(),
+        "user_pref(\"image.mem.discardable\", true);".to_string(),
+        "user_pref(\"image.mem.surfacecache.max_size_kb\", 65536);".to_string(),
+        "user_pref(\"media.memory_cache_max_size\", 32768);".to_string(),
+        "user_pref(\"accessibility.force_disabled\", 1);".to_string(),
+        "user_pref(\"browser.sessionhistory.max_entries\", 10);".to_string(),
+        "user_pref(\"javascript.options.mem.gc_incremental\", true);".to_string(),
         // Preserve clipboard compatibility, isolated PDF.js, and ask-before-download.
         "user_pref(\"dom.event.clipboardevents.enabled\", true);".to_string(),
         "user_pref(\"pdfjs.disabled\", false);".to_string(),

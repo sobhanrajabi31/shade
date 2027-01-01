@@ -1,6 +1,6 @@
 <div align="center">
 
-# S·H·A·D·E `v0.4.0`
+# S·H·A·D·E `v0.4.1`
 
 **Stealth Hardened Anti-Detect Engine**
 
@@ -81,7 +81,7 @@ cargo build --release --workspace
 
 ## Limitations
 
-- `v0.4.0` runs the Ghost Browser on top of unmodified portable Firefox ESR / Gecko (`user.js` + `userChrome.css` + native C++ FPP + live Ghost HUD); custom C++ engine patches remain planned for Phase 6.
+- `v0.4.1` runs the Ghost Browser on top of unmodified portable Firefox ESR / Gecko (`user.js` + `userChrome.css` + native C++ FPP + live Ghost HUD); custom C++ engine patches remain planned for Phase 6.
 - macOS bundles are ad-hoc signed and not notarized.
 - A client browser cannot change the ASN/datacenter reputation of an upstream VPN server IP.
 

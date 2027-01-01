@@ -240,7 +240,13 @@ mod tests {
         assert!(js.contains("browser.privatebrowsing.autostart\", true"));
         assert!(js.contains("termsofuse.bypassNotification\", true"));
         assert!(js.contains("privacy.fingerprintingProtection\", true"));
-        assert!(js.contains("browser.cache.memory.enable\", false"));
+        assert!(js.contains("browser.cache.disk.enable\", false"));
+        assert!(js.contains("browser.cache.memory.capacity\", 65536"));
+        assert!(js.contains("browser.cache.check_doc_frequency\", 1"));
+        assert!(js.contains("network.http.max-persistent-connections-per-proxy\", 96"));
+        assert!(js.contains("dom.ipc.processCount\", 4"));
+        assert!(js.contains("image.mem.discardable\", true"));
+        assert!(js.contains("accessibility.force_disabled\", 1"));
         assert!(js.contains("network.http.altsvc.enabled\", false"));
         assert!(js.contains("browser.ml.enable\", false"));
         assert!(js.contains("browser.safebrowsing.malware.enabled\", false"));

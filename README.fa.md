@@ -1,6 +1,6 @@
 <div align="center">
 
-# S·H·A·D·E `v0.4.0`
+# S·H·A·D·E `v0.4.1`
 
 **Stealth Hardened Anti-Detect Engine**
 
@@ -76,7 +76,7 @@ shade gateway [--port <u16>] [--proxy <url>] [--direct-tunnel] [--interval <secs
 
 ## محدودیت‌های فعلی
 
-- نسخه `v0.4.0` مرورگر Ghost را روی Firefox ESR / Gecko رسمی بدون تغییر باینری (`user.js` + `userChrome.css` + FPP بومی C++ + Ghost HUD زنده) اجرا می‌کند؛ پچ‌های اختصاصی C++ مربوط به فاز ۶ هستند.
+- نسخه `v0.4.1` مرورگر Ghost را روی Firefox ESR / Gecko رسمی بدون تغییر باینری (`user.js` + `userChrome.css` + FPP بومی C++ + Ghost HUD زنده) اجرا می‌کند؛ پچ‌های اختصاصی C++ مربوط به فاز ۶ هستند.
 - بسته‌های macOS امضای ad-hoc دارند.
 - مرورگر نمی‌تواند اعتبار ASN یا دیتاسنتری بودن IP سرور VPN را تغییر دهد.
 

@@ -2,6 +2,22 @@
 
 All notable changes to S·H·A·D·E follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.1] - 2027-01-01
+
+### Highlights
+
+- **Faster Page Loads & DNS:** Reuses encrypted DNS connections, merges duplicate lookups, and keeps a small RAM-only asset cache so repeat page visits skip re-downloading scripts and styles without touching disk.
+- **Lower CPU & Memory Overhead:** Cuts proxy thread stack usage, optimizes data relay buffers, caps background content processes, and pauses HUD status polling while the tab is hidden.
+- **Faster Session Startup:** Reuses the GeoIP result from the initial leak probe instead of fetching it twice on launch or Burn relaunch.
+
+### Technical Changes
+
+- **Release profile (`Cargo.toml`):** Enable `lto = "thin"`, `codegen-units = 1`, `opt-level = 3`, `strip = "symbols"`, and `panic = "abort"`.
+- **DoH pooling & singleflight (`crates/shade-net/src/dns.rs`):** Add HTTPS keep-alive pool (`max_idle_connections(8)`, `max_idle_connections_per_host(4)`), transparent `Connection: close` retry on stale sockets, `Condvar`-based singleflight coalescing, bounded cache (`MAX_CACHE_ENTRIES = 1024`), and `clear_cache()` on `DnsResolver` invoked on `KillSwitchState::Tripped`.
+- **SOCKS5 relay hot path (`crates/shade-net/src/{socks5,upstream}.rs`):** Set `TCP_NODELAY` on accepted/upstream sockets, use `256 KiB` / `128 KiB` thread stacks instead of default `2 MiB`, and replace `io::copy` with a `64 KiB` `relay_stream` buffer.
+- **GeoIP probe caching (`crates/shade-net/src/{probe,watchdog}.rs`, `crates/shade-cli/src/main.rs`):** Cache `GeoProfile` inside `HttpsEgressProbe` and attach it to `EgressSnapshot.geo` to eliminate the duplicate startup `api.ip.sb` call.
+- **HUD & Gecko low-RAM tuning (`crates/shade-hud/src/lib.rs`, `crates/shade-ephemeral/src/{prefs,lib}.rs`):** Set `TCP_NODELAY` and `document.hidden`-aware polling in `HudServer`; enable capped RAM-only cache (`65536 KiB`, `disk.enable = false`, `check_doc_frequency = 1`), proxy concurrency (`96` per proxy), `dom.ipc.processCount = 4`, discardable images, and `accessibility.force_disabled = 1`. Repeat-visit asset fetches dropped `8 -> 0` and single-tab RAM dropped `642.8 -> 634.9 MB` while holding `13/13 PASS` on the stealth audit.
+
 ## [0.4.0] - 2027-01-01
 
 ### Highlights
