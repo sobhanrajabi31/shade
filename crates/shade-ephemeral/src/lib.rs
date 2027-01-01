@@ -172,6 +172,18 @@ mod tests {
         assert!(js.contains("privacy.fingerprintingProtection\", true"));
         assert!(js.contains("browser.cache.memory.enable\", false"));
         assert!(js.contains("network.http.altsvc.enabled\", false"));
+        assert!(js.contains("browser.ml.enable\", false"));
+        assert!(js.contains("browser.safebrowsing.malware.enabled\", false"));
+        assert!(js.contains("dom.push.enabled\", false"));
+        assert!(js.contains("media.navigator.enabled\", false"));
+        assert!(js.contains("dom.gamepad.enabled\", false"));
+        assert!(js.contains("media.eme.enabled\", false"));
+        assert!(js.contains("browser.download.useDownloadDir\", false"));
+        assert!(js.contains("pdfjs.disabled\", false"));
+        let css = chrome::render_user_chrome_css();
+        assert!(css.contains("#reader-mode-button"));
+        assert!(css.contains("#context-take-screenshot"));
+        assert!(css.contains("#appMenu-fxa-status2"));
     }
 
     #[test]

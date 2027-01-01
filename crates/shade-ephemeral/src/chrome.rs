@@ -56,7 +56,31 @@ pub fn render_user_chrome_css() -> &'static str {
 #private-browsing-indicator-with-label,
 #PersonalToolbar,
 #alltabs-button,
-#star-button-box {
+#star-button-box,
+#reader-mode-button,
+#translations-button,
+#picture-in-picture-button,
+#shopping-sidebar-button {
+  display: none !important;
+}
+
+/* Strip noisy context-menu entries */
+#context-take-screenshot,
+#context-sendpagetodevice,
+#context-sendlinktodevice,
+#context-translate-selection,
+#context-inspect-a11y {
+  display: none !important;
+}
+
+/* Streamline hamburger menu (keep essentials only) */
+#appMenu-fxa-status2,
+#appMenu-fxa-separator,
+#appMenu-passwords-button,
+#appMenu-extensions-themes-button,
+#appMenu-more-button2,
+#appMenu-report-broken-site-button,
+#appMenu-help-button2 {
   display: none !important;
 }
 "#
