@@ -36,6 +36,7 @@ jobs:
       tag: ${{ steps.read.outputs.tag }}
       prerelease: ${{ steps.read.outputs.prerelease }}
       channel: ${{ steps.read.outputs.channel }}
+      prerelease_num: ${{ steps.read.outputs.prerelease_num }}
       title: ${{ steps.read.outputs.title }}
       short_sha: ${{ steps.read.outputs.short_sha }}
 
@@ -69,6 +70,7 @@ jobs:
 
     env:
       SHADE_PRERELEASE: ${{ needs.version.outputs.prerelease }}
+      SHADE_PRERELEASE_NUM: ${{ needs.version.outputs.prerelease_num }}
       SHADE_CHANNEL: ${{ needs.version.outputs.channel }}
       SHADE_GIT_SHA: ${{ needs.version.outputs.short_sha }}
 
@@ -155,6 +157,10 @@ jobs:
             "target/${{ matrix.target }}/release/shade.exe" `
             "package/shade.exe"
 
+          Copy-Item `
+            "target/${{ matrix.target }}/release/shade-updater.exe" `
+            "package/shade-updater.exe"
+
           Copy-Item README.md package/
           Copy-Item LICENSE package/
 
@@ -182,7 +188,11 @@ jobs:
             "target/${{ matrix.target }}/release/shade" \
             package/shade
 
-          chmod +x package/shade
+          cp \
+            "target/${{ matrix.target }}/release/shade-updater" \
+            package/shade-updater
+
+          chmod +x package/shade package/shade-updater
 
           cp README.md LICENSE package/
           if [ -f icons/icon.png ]; then
@@ -217,6 +227,7 @@ jobs:
 
     env:
       SHADE_PRERELEASE: ${{ needs.version.outputs.prerelease }}
+      SHADE_PRERELEASE_NUM: ${{ needs.version.outputs.prerelease_num }}
       SHADE_CHANNEL: ${{ needs.version.outputs.channel }}
       SHADE_GIT_SHA: ${{ needs.version.outputs.short_sha }}
 
@@ -291,7 +302,11 @@ jobs:
             "target/${{ matrix.target }}/release/shade" \
             "$APP/Contents/MacOS/shade"
 
-          chmod +x "$APP/Contents/MacOS/shade"
+          cp \
+            "target/${{ matrix.target }}/release/shade-updater" \
+            "$APP/Contents/MacOS/shade-updater"
+
+          chmod +x "$APP/Contents/MacOS/shade" "$APP/Contents/MacOS/shade-updater"
 
           ICON_ENTRY=""
           if [ -f icons/icon.icns ]; then

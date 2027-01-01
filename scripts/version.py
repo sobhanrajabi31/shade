@@ -64,7 +64,27 @@ def cmd_check(args: argparse.Namespace) -> int:
             return 1
 
     channel, prerelease = resolve_channel(args.branch, args.official)
-    tag = f"v{version}" if not channel else f"v{version}-{channel}"
+    prerelease_num = 0
+    if prerelease:
+        if channel == "test":
+            res = subprocess.run(
+                ["git", "tag", "-l", f"v{version}-test.*"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            nums = []
+            if res.returncode == 0:
+                for t in res.stdout.splitlines():
+                    tail = t.strip().split(f"v{version}-test.")[-1]
+                    if tail.isdigit():
+                        nums.append(int(tail))
+            prerelease_num = max(nums, default=0) + 1
+            tag = f"v{version}-test.{prerelease_num}"
+        else:
+            tag = f"v{version}-{channel}"
+    else:
+        tag = f"v{version}"
     short_sha = get_short_sha()
 
     if prerelease and not args.skip_git_tag_check and official_tag_exists(f"v{version}"):
@@ -87,6 +107,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         "tag": tag,
         "prerelease": "true" if prerelease else "false",
         "channel": channel,
+        "prerelease_num": str(prerelease_num),
         "title": title,
         "short_sha": short_sha,
     }

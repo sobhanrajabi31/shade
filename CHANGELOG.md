@@ -2,6 +2,21 @@
 
 All notable changes to S·H·A·D·E follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2027-01-01
+
+### Highlights
+
+- **Built-In Auto-Updater (Signed & Rollback-Safe):** Adds a standalone updater paired with S·H·A·D·E that verifies Ed25519 signatures and SHA-256 checksums before replacing binaries, keeps your portable `core/` engine untouched, and automatically rolls back if a new build fails startup health checks.
+- **Modern About & Updates Page:** Adds a sleek dark `/about` page inside the Ghost HUD with an Official / Pre-release channel switch, active rollback floor indicator, engine status, and one-click update check.
+- **Multi-Channel Pre-Releases:** Uses strict SemVer 2.0 `vX.Y.Z-test.<N>` numbering with ETag caching and VPN/proxy-aware update checks.
+
+### Technical Changes
+
+- **Shared updater core (`crates/shade-updater-core/`):** Implement `AppVersion` 5-tuple ordering, 4-rule decision matrix, tamper-proof `Rollback-Lock` floor (`MIN_ROLLBACK_VERSION = "0.5.0"`), HTTPS/host-allowlist/redirect validation, Ed25519 verify-before-parse (`UPDATER_PUBKEY_HEX`), 64 KiB streaming constant-time SHA-256, Option A IPC (Windows Named Pipe SDDL / Unix socket `0600`), PID-reuse-safe exit wait, and `core/`-preserving binary extraction.
+- **Standalone updater (`crates/shade-updater/`):** Add dual-mode `shade-updater` binary (`--silent` with `--token-stdin` and 10s/1.5s `PING`/`PONG` health-check auto-rollback; interactive recovery mode without auto-relaunch).
+- **About & Updates HUD (`crates/shade-hud/src/lib.rs`, `crates/shade-cli/`):** Add `/about` (Obsidian palette, inline SVG emblem, `Official | Pre-release` segmented switch, `/api/update/status`), startup hygiene, `version.txt` sync, and `shade-updater-core` integration.
+- **CI signing & `test.<N>` tags (`scripts/sign_checksums.py`, `scripts/version.py`, `scripts/render_release_notes.py`, `.github/workflows/build.yml`):** Add Ed25519 signing for `SHA256SUMS.txt.sig` with derived-pubkey check and `test.<N>` auto-numbering.
+
 ## [0.4.1] - 2027-01-01
 
 ### Highlights

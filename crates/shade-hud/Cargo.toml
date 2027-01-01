@@ -8,3 +8,4 @@ repository.workspace = true
 [dependencies]
 shade-core = { path = "../shade-core" }
 shade-net = { path = "../shade-net" }
+shade-updater-core = { path = "../shade-updater-core" }

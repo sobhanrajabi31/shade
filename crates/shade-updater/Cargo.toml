@@ -1,0 +1,15 @@
+[package]
+name = "shade-updater"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "shade-updater"
+path = "src/main.rs"
+
+[dependencies]
+shade-core = { path = "../shade-core" }
+shade-net = { path = "../shade-net" }
+shade-updater-core = { path = "../shade-updater-core" }

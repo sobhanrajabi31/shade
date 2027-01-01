@@ -17,3 +17,4 @@ shade-identity = { path = "../shade-identity" }
 shade-ephemeral = { path = "../shade-ephemeral" }
 shade-engine = { path = "../shade-engine" }
 shade-hud = { path = "../shade-hud" }
+shade-updater-core = { path = "../shade-updater-core" }

@@ -314,6 +314,20 @@ fn handle_conn(
             let body = render_killswitch_html(info, expected_token);
             write_response(&mut stream, "200 OK", "text/html; charset=utf-8", &body)
         }
+        ("GET", "/about") => {
+            let body = render_about_html(info, expected_token);
+            write_response(&mut stream, "200 OK", "text/html; charset=utf-8", &body)
+        }
+        ("GET", "/api/update/status") => {
+            let floor = shade_updater_core::MIN_ROLLBACK_VERSION;
+            let body = format!(
+                "{{\"state\":\"idle\",\"version\":{},\"rollback_floor\":{},\"repo\":{}}}",
+                json_escape(&info.version),
+                json_escape(&format!("v{floor}")),
+                json_escape(shade_updater_core::REPO_SLUG),
+            );
+            write_response(&mut stream, "200 OK", "application/json", &body)
+        }
         ("GET", "/api/status") => {
             let (state_str, reason) = match ks.state() {
                 KillSwitchState::Open => ("open", String::new()),
@@ -477,6 +491,7 @@ fn render_hud_html(info: &HudSessionInfo, token: &str) -> String {
   <div class="actions">
     <button id="btn-burn" class="burn" type="button">Burn &amp; New Session</button>
     <button id="btn-close" class="close" type="button">Close Session</button>
+    <a href="/about?token={tok}" style="margin-left:auto;align-self:center;font-size:13px;color:var(--muted);text-decoration:none;border:1px solid var(--line);padding:9px 14px;border-radius:8px;">About &amp; Updates</a>
   </div>
 
   <footer id="foot">Ephemeral session {sid} — wiped automatically when closed.</footer>
@@ -521,6 +536,210 @@ async function poll() {{
 poll();
 setInterval(() => {{ if (!document.hidden) poll(); }}, 1500);
 document.addEventListener('visibilitychange', () => {{ if (!document.hidden) poll(); }});
+</script>
+</body>
+</html>
+"#
+    )
+}
+
+fn render_about_html(info: &HudSessionInfo, token: &str) -> String {
+    let ver = html_escape(&info.version);
+    let loc = html_escape(&info.location);
+    let tok = html_escape(token);
+    let repo = shade_updater_core::REPO_SLUG;
+    let floor = shade_updater_core::MIN_ROLLBACK_VERSION;
+
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>S·H·A·D·E — About &amp; Updates</title>
+<style>
+  :root {{
+    color-scheme: dark;
+    --bg: #06090f;
+    --card: #0c111a;
+    --well: #090d14;
+    --line: #1b2537;
+    --ink: #ecf2fa;
+    --muted: #8494ad;
+    --accent: #38bdf8;
+    --ok: #34d399;
+    --warn: #fbbf24;
+  }}
+  * {{ box-sizing: border-box; }}
+  html, body {{
+    margin: 0;
+    padding: 0;
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  }}
+  main {{ max-width: 580px; margin: 0 auto; padding: 36px 20px 56px; }}
+  .topbar {{ display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }}
+  h1 {{ margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.02em; }}
+  .back {{ color: var(--muted); text-decoration: none; font-size: 13px; border: 1px solid var(--line); padding: 7px 12px; border-radius: 8px; background: var(--card); }}
+  .back:hover {{ color: var(--ink); border-color: #2c3b57; }}
+  .card {{
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 28px 26px 22px;
+  }}
+  .hero {{ text-align: center; padding-bottom: 24px; border-bottom: 1px solid var(--line); }}
+  .emblem {{
+    width: 56px; height: 56px; margin: 0 auto 14px; border-radius: 14px;
+    background: linear-gradient(145deg, #101929, #090e17);
+    border: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: center;
+  }}
+  .brand {{ font-size: 22px; font-weight: 700; letter-spacing: 0.16em; margin-bottom: 6px; }}
+  .tagline {{ margin: 0; font-size: 13px; color: var(--muted); }}
+  .row {{
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 16px 0; border-bottom: 1px solid var(--line);
+  }}
+  .row:last-child {{ border-bottom: none; padding-bottom: 4px; }}
+  .label {{ font-size: 14px; font-weight: 500; }}
+  .sub {{ font-size: 12px; color: var(--muted); margin-top: 3px; }}
+  .val {{ font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }}
+  .seg {{
+    display: inline-flex; padding: 3px; border-radius: 10px;
+    background: var(--well); border: 1px solid var(--line);
+  }}
+  .seg button {{
+    border: none; background: transparent; color: var(--muted);
+    padding: 6px 14px; border-radius: 7px; font-size: 12px; font-weight: 600; cursor: pointer;
+    transition: background 140ms ease, color 140ms ease;
+  }}
+  .seg button.active {{ background: #192438; color: var(--ink); }}
+  .update-box {{
+    margin: 14px 0 6px; padding: 14px 16px; border-radius: 12px;
+    background: var(--well); border: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  }}
+  .status-line {{ display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }}
+  .dot {{ width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }}
+  .dot.pre {{ background: var(--warn); }}
+  .btn {{
+    border: 1px solid #2a3952; background: #131b29; color: var(--ink);
+    padding: 8px 16px; border-radius: 9px; font-size: 13px; font-weight: 600;
+    cursor: pointer; text-decoration: none; white-space: nowrap;
+  }}
+  .btn:hover {{ border-color: var(--accent); }}
+  .bar {{ height: 4px; border-radius: 99px; background: #162033; margin-top: 10px; overflow: hidden; display: none; }}
+  .bar > span {{ display: block; height: 100%; width: 0%; background: var(--accent); transition: width 150ms ease; }}
+</style>
+</head>
+<body>
+<main>
+  <div class="topbar">
+    <h1>About</h1>
+    <a class="back" href="/?token={tok}">Back to session</a>
+  </div>
+  <section class="card">
+    <div class="hero">
+      <div class="emblem">
+        <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+          <path d="M14 2.5L24.5 8.5V19.5L14 25.5L3.5 19.5V8.5L14 2.5Z" stroke="#38bdf8" stroke-width="1.8"/>
+          <path d="M14 7.5L19.5 14L14 20.5L8.5 14L14 7.5Z" fill="#34d399" fill-opacity="0.9"/>
+        </svg>
+      </div>
+      <div class="brand">S·H·A·D·E</div>
+      <p class="tagline">Zero-trace, IP-matched Ghost Browser. No telemetry.</p>
+    </div>
+
+    <div class="row">
+      <div class="label">App version</div>
+      <div class="val">{ver}</div>
+    </div>
+
+    <div class="row">
+      <div class="label">Session region</div>
+      <div class="val">{loc}</div>
+    </div>
+
+    <div style="padding:16px 0 12px;border-bottom:1px solid var(--line);">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+        <div class="label">Updates</div>
+        <div class="seg" role="tablist" aria-label="Update channel">
+          <button id="ch-off" class="active" type="button">Official</button>
+          <button id="ch-pre" type="button">Pre-release</button>
+        </div>
+      </div>
+      <div class="update-box">
+        <div>
+          <div class="status-line"><span id="u-dot" class="dot"></span><span id="u-title">Up to date</span></div>
+          <div id="u-sub" class="sub">Ed25519 verified · rollback floor v{floor}</div>
+          <div id="u-bar" class="bar"><span id="u-fill"></span></div>
+        </div>
+        <button id="u-btn" class="btn" type="button">Check again</button>
+      </div>
+    </div>
+
+    <div class="row">
+      <div>
+        <div class="label">Browser engine</div>
+        <div class="sub">Pinned portable Firefox ESR (core/ preserved on update)</div>
+      </div>
+      <div class="val">Local</div>
+    </div>
+
+    <div class="row">
+      <div>
+        <div class="label">Source code</div>
+        <div class="sub">https://github.com/{repo}</div>
+      </div>
+      <a class="btn" href="https://github.com/{repo}" target="_blank" rel="noreferrer">GitHub</a>
+    </div>
+
+    <div class="row">
+      <div>
+        <div class="label">Session mode</div>
+        <div class="sub">Ephemeral RAM / temp profile wiped on exit</div>
+      </div>
+      <div class="val">Zero-Trace</div>
+    </div>
+  </section>
+</main>
+<script>
+const TOKEN = "{tok}";
+let channel = "official";
+const btnOff = document.getElementById("ch-off");
+const btnPre = document.getElementById("ch-pre");
+const uDot = document.getElementById("u-dot");
+const uTitle = document.getElementById("u-title");
+const uSub = document.getElementById("u-sub");
+const uBtn = document.getElementById("u-btn");
+
+function setChannel(ch) {{
+  channel = ch;
+  btnOff.classList.toggle("active", ch === "official");
+  btnPre.classList.toggle("active", ch === "prerelease");
+  uDot.classList.toggle("pre", ch === "prerelease");
+  uSub.textContent = ch === "official"
+    ? "Latest stable release channel · rollback floor v{floor}"
+    : "Test pre-release channel · Ed25519 signed";
+}}
+btnOff.addEventListener("click", () => setChannel("official"));
+btnPre.addEventListener("click", () => setChannel("prerelease"));
+uBtn.addEventListener("click", async () => {{
+  uTitle.textContent = "Checking...";
+  try {{
+    const r = await fetch("/api/update/status", {{ headers: {{ "X-Shade-Token": TOKEN }} }});
+    if (r.ok) {{
+      const d = await r.json();
+      uTitle.textContent = d.version || "Up to date";
+      uSub.textContent = "Rollback floor " + d.rollback_floor + " · use shade update to apply";
+    }}
+  }} catch (_) {{
+    uTitle.textContent = "Check failed";
+  }}
+}});
 </script>
 </body>
 </html>

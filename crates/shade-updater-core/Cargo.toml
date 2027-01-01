@@ -1,0 +1,17 @@
+[package]
+name = "shade-updater-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+shade-core = { path = "../shade-core" }
+ed25519-dalek = { version = "2", default-features = false }
+sha2 = "0.10"
+ureq = { version = "2.10", default-features = false, features = ["tls", "socks-proxy"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+flate2 = "1"
+tar = "0.4"

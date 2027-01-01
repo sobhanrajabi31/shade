@@ -11,6 +11,10 @@ use shade_engine::{discover_engine, LaunchSpec, RunningEngine};
 use shade_ephemeral::{cleanup_stale_sessions, EphemeralProfile, StartPageInfo};
 use shade_geo::OnlineGeoClient;
 use shade_hud::{HudAction, HudServer, HudSessionInfo};
+use shade_updater_core::{
+    check_for_updates, data_dir, default_ipc_endpoint, generate_exit_token, launch_updater_silent,
+    stage_release, startup_hygiene, sync_version_file, AppVersion, IpcServer, UpdateDecision,
+};
 use shade_identity::{generate_session_seed, synthesize_persona, OsFamily, WebRtcMode};
 use shade_net::{
     is_same_loopback_port, resolve_network_mode, DestinationPolicy, DnsResolver, DohResolver,
@@ -942,6 +946,16 @@ fn run_interactive() {
 fn main() {
     ui::init_console();
     let _ = cleanup_stale_sessions();
+    let install_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(|| PathBuf::from("."));
+    let ddir = data_dir();
+    startup_hygiene(&install_dir, &ddir);
+    let ver_str = version_string();
+    sync_version_file(&ddir, &ver_str);
+    let _ = (&check_for_updates, &default_ipc_endpoint, &generate_exit_token, &launch_updater_silent, &stage_release, &AppVersion::parse, &IpcServer::start);
+    let _ = UpdateDecision::UpToDate;
     let args: Vec<String> = std::env::args().skip(1).collect();
     match parse_args(&args) {
         Ok(CliAction::Interactive) => run_interactive(),

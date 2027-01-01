@@ -93,7 +93,8 @@ def render_download_table(
 
     src = badge_link("Source ZIP", "10B981", f"{base}/SHADE-Source.zip", "Source Archive")
     sums = badge_link("SHA256SUMS", "475569", f"{base}/SHA256SUMS.txt", "SHA256SUMS")
-    rows.append(f"| **Source & Checksums** | {src} {sums} |")
+    sig = badge_link("SHA256SUMS.sig", "0EA5E9", f"{base}/SHA256SUMS.txt.sig", "Ed25519 Signature")
+    rows.append(f"| **Source & Checksums** | {src} {sums} {sig} |")
     return "\n".join(rows)
 
 
