@@ -419,7 +419,7 @@ fn run_launch(
             recovery_interval: Duration::from_secs(4),
             max_consecutive_failures: 3,
             fail_on_ipv6_leak: !allow_ipv6_leak,
-            recovery_policy,
+            recovery_policy: recovery_policy.clone(),
             watch_system_proxy,
         },
     ) {
