@@ -199,6 +199,56 @@ mod tests {
     }
 
     #[test]
+    fn frozen_gateway_sinkholes_browser_noise_without_incrementing_blocked_count() {
+        assert!(DestinationPolicy::is_browser_noise_host("firefox.settings.services.mozilla.com"));
+        assert!(DestinationPolicy::is_browser_noise_host("content-signature-2.cdn.mozilla.net"));
+        assert!(!DestinationPolicy::is_browser_noise_host("mozilla.org"));
+        assert!(!DestinationPolicy::is_browser_noise_host("example.com"));
+        assert!(DestinationPolicy::strict()
+            .validate_hostname("firefox.settings.services.mozilla.com", 443)
+            .is_err());
+        assert!(DestinationPolicy::strict()
+            .validate_hostname("mozilla.org", 443)
+            .is_ok());
+
+        let ks = KillSwitch::new_armed();
+        let gw = GatewayServer::start(
+            GatewayConfig {
+                bind_port: 0,
+                network_mode: NetworkMode::SystemVpnTunnel,
+                policy: DestinationPolicy::strict(),
+                resolver: Arc::new(SystemResolver),
+                auth: None,
+                connect_timeout: Duration::from_secs(2),
+                on_upstream_error: None,
+            },
+            ks.clone(),
+        )
+        .unwrap();
+
+        let connect_domain = |domain: &str| -> u8 {
+            let mut s = TcpStream::connect(gw.local_addr()).unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(2))).ok();
+            s.write_all(&[0x05, 0x01, 0x00]).unwrap();
+            let mut m = [0u8; 2];
+            s.read_exact(&mut m).unwrap();
+            let mut req = vec![0x05, 0x01, 0x00, 0x03, domain.len() as u8];
+            req.extend_from_slice(domain.as_bytes());
+            req.extend_from_slice(&443u16.to_be_bytes());
+            s.write_all(&req).unwrap();
+            let mut rep = [0u8; 10];
+            s.read_exact(&mut rep).unwrap();
+            rep[1]
+        };
+
+        assert_eq!(connect_domain("firefox.settings.services.mozilla.com"), 0x02);
+        assert_eq!(ks.blocked_count(), 0);
+        assert_eq!(connect_domain("example.com"), 0x02);
+        assert_eq!(ks.blocked_count(), 1);
+        gw.shutdown();
+    }
+
+    #[test]
     fn gateway_rejects_udp_associate_and_bind() {
         let ks = KillSwitch::new_armed();
         ks.open();

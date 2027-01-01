@@ -83,6 +83,45 @@ fn wipe_file(path: &Path) {
     }
 }
 
+/// Clear read-only permissions recursively so Windows can delete locked/readonly profile files.
+fn clear_readonly_recursive(path: &Path) {
+    if let Ok(meta) = fs::metadata(path) {
+        let mut perms = meta.permissions();
+        if perms.readonly() {
+            perms.set_readonly(false);
+            let _ = fs::set_permissions(path, perms);
+        }
+        if meta.is_dir() {
+            if let Ok(entries) = fs::read_dir(path) {
+                for entry in entries.flatten() {
+                    clear_readonly_recursive(&entry.path());
+                }
+            }
+        }
+    }
+}
+
+/// Remove a directory with short retries so transient OS file locks release cleanly.
+fn remove_dir_with_retries(path: &Path) -> std::io::Result<()> {
+    for attempt in 0..20 {
+        if !path.exists() {
+            return Ok(());
+        }
+        match fs::remove_dir_all(path) {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                if attempt == 19 {
+                    return Err(err);
+                }
+                clear_readonly_recursive(path);
+                let delay_ms = if attempt < 5 { 50 } else { 100 };
+                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// An isolated, zero-trace Firefox/Camoufox profile directory destroyed on `burn()` / `Drop`.
 #[derive(Debug)]
 pub struct EphemeralProfile {
@@ -93,10 +132,19 @@ pub struct EphemeralProfile {
 impl EphemeralProfile {
     /// Create a fresh ephemeral profile directory populated with hardened `user.js`.
     pub fn create(gateway_port: u16, persona: &Persona) -> std::io::Result<Self> {
+        Self::create_with_hud(gateway_port, None, persona)
+    }
+
+    /// Create an ephemeral profile allowing direct access ONLY to `127.0.0.1:<hud_port>`.
+    pub fn create_with_hud(
+        gateway_port: u16,
+        hud_port: Option<u16>,
+        persona: &Persona,
+    ) -> std::io::Result<Self> {
         let root = ephemeral_root();
         let dir = root.join(format!("{SESSION_PREFIX}{}", persona.session_id));
         fs::create_dir_all(&dir)?;
-        let user_js = prefs::render_user_js(gateway_port, persona);
+        let user_js = prefs::render_user_js_with_hud(gateway_port, hud_port, persona);
         fs::write(dir.join("user.js"), user_js)?;
         fs::write(dir.join("shade.config.json"), persona.to_shade_config_json())?;
         let chrome_dir = dir.join("chrome");
@@ -140,13 +188,13 @@ impl EphemeralProfile {
         if self.burned {
             return Ok(());
         }
-        self.burned = true;
         if self.path.exists() {
             for name in SENSITIVE_FILES {
                 wipe_file(&self.path.join(name));
             }
-            fs::remove_dir_all(&self.path)?;
+            remove_dir_with_retries(&self.path)?;
         }
+        self.burned = true;
         Ok(())
     }
 }
@@ -202,6 +250,13 @@ mod tests {
         assert!(js.contains("media.eme.enabled\", false"));
         assert!(js.contains("browser.download.useDownloadDir\", false"));
         assert!(js.contains("pdfjs.disabled\", false"));
+        assert!(js.contains("services.settings.server\", \"data:,\""));
+        assert!(js.contains("datareporting.usage.uploadEnabled\", false"));
+        assert!(js.contains("media.gmp-manager.url\", \"\""));
+        assert!(js.contains("browser.region.network.url\", \"\""));
+        assert!(js.contains("extensions.systemAddon.update.enabled\", false"));
+        assert!(js.contains("browser.safebrowsing.provider.mozilla.updateURL\", \"\""));
+        assert!(js.contains("security.OCSP.enabled\", 0"));
         let css = chrome::render_user_chrome_css();
         assert!(css.contains("#reader-mode-button"));
         assert!(css.contains("#context-take-screenshot"));
@@ -209,6 +264,22 @@ mod tests {
         let content_css = chrome::render_user_content_css();
         assert!(content_css.contains("#category-sync"));
         assert!(content_css.contains("#connectionGroup"));
+    }
+
+    #[test]
+    fn burn_removes_readonly_files_and_directory() {
+        let p = sample_persona(WebRtcMode::Off, 99887766);
+        let mut profile = EphemeralProfile::create(19080, &p).unwrap();
+        let nested = profile.path().join("readonly_dir");
+        fs::create_dir_all(&nested).unwrap();
+        let file = nested.join("locked.txt");
+        fs::write(&file, b"temp").unwrap();
+        let mut perms = fs::metadata(&file).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&file, perms).unwrap();
+        let dir = profile.path().to_path_buf();
+        profile.burn().unwrap();
+        assert!(!dir.exists());
     }
 
     #[test]
@@ -251,6 +322,13 @@ mod tests {
         assert!(js.contains("media.peerconnection.enabled\", true"));
         assert!(js.contains("media.peerconnection.ice.no_host\", true"));
         assert!(js.contains("media.peerconnection.ice.proxy_only_if_behind_proxy\", true"));
+    }
+
+    #[test]
+    fn user_js_scopes_hud_bypass_to_exact_port() {
+        let p = sample_persona(WebRtcMode::Off, 12349);
+        let js = prefs::render_user_js_with_hud(19080, Some(45123), &p);
+        assert!(js.contains("network.proxy.no_proxies_on\", \"127.0.0.1:45123\""));
     }
 
     #[test]

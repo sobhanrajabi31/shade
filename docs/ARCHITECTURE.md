@@ -99,6 +99,7 @@ shade/
 │   ├── shade-identity/           # IP-matched persona synthesizer & config JSON
 │   ├── shade-ephemeral/          # Disposable profile, user.js, dark Ghost UI CSS
 │   ├── shade-engine/             # Engine discovery & Win32 Job Object supervisor
+│   ├── shade-hud/                # Token-locked localhost live HUD & Burn control
 │   └── shade-cli/                # Interactive console & CLI (`shade` binary)
 ├── docs/
 │   ├── ARCHITECTURE.md

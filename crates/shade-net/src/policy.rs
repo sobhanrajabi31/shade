@@ -4,6 +4,23 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 
 use crate::error::NetError;
 
+const BROWSER_NOISE_HOSTS: &[&str] = &[
+    "firefox.settings.services.mozilla.com",
+    "content-signature-2.cdn.mozilla.net",
+    "firefox-settings-attachments.cdn.mozilla.net",
+    "incoming.telemetry.mozilla.org",
+    "location.services.mozilla.com",
+    "aus5.mozilla.org",
+    "shavar.services.mozilla.com",
+    "classify-client.services.mozilla.com",
+    "contile.services.mozilla.com",
+    "merino.services.mozilla.com",
+    "normandy.cdn.mozilla.net",
+    "detectportal.firefox.com",
+    "push.services.mozilla.com",
+    "ciscobinary.openh264.org",
+];
+
 /// Policy governing which destinations the local gateway proxy may reach.
 #[derive(Debug, Clone)]
 pub struct DestinationPolicy {
@@ -32,6 +49,12 @@ impl DestinationPolicy {
             allow_private_ips: false,
             allowed_loopback_ports: ports,
         }
+    }
+
+    /// Returns true for hardcoded Firefox/Mozilla background telemetry & Remote Settings hosts.
+    pub fn is_browser_noise_host(host: &str) -> bool {
+        let lower = host.trim_end_matches('.').to_ascii_lowercase();
+        BROWSER_NOISE_HOSTS.contains(&lower.as_str())
     }
 
     pub fn validate_hostname(&self, host: &str, port: u16) -> Result<(), NetError> {
@@ -66,6 +89,12 @@ impl DestinationPolicy {
                     "blocked local/internal hostname {host}"
                 )));
             }
+        }
+
+        if Self::is_browser_noise_host(&lower) {
+            return Err(NetError::PolicyDenied(format!(
+                "blocked browser background host {host}"
+            )));
         }
 
         Ok(())

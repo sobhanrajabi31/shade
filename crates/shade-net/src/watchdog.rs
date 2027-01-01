@@ -388,7 +388,9 @@ fn spawn_os_proxy_watcher(trigger: WatchdogTrigger, ks: KillSwitch) -> Option<Jo
                 }
                 let wait = unsafe { WaitForSingleObject(event, 500) };
                 if wait == WAIT_OBJECT_0 {
-                    ks.trip("OS system proxy changed — verifying...");
+                    if ks.is_open() {
+                        ks.trip("OS system proxy changed — verifying...");
+                    }
                     trigger.notify_network_change("OS system proxy settings changed");
                     break;
                 }
@@ -470,7 +472,9 @@ fn spawn_os_route_watcher(trigger: WatchdogTrigger, ks: KillSwitch) -> Option<Jo
                 }
                 let wait = unsafe { WaitForSingleObject(event, 250) };
                 if wait == WAIT_OBJECT_0 {
-                    ks.trip("network route changed — verifying...");
+                    if ks.is_open() {
+                        ks.trip("network route changed — verifying...");
+                    }
                     trigger.notify_network_change("network route changed — verifying...");
                     thread::sleep(Duration::from_millis(200));
                     break;

@@ -4,12 +4,13 @@ use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use shade_core::{format_version, format_version_channel, KillSwitchState, NetworkMode, SessionConfig};
 use shade_engine::{discover_engine, LaunchSpec, RunningEngine};
 use shade_ephemeral::{cleanup_stale_sessions, EphemeralProfile, StartPageInfo};
 use shade_geo::OnlineGeoClient;
+use shade_hud::{HudAction, HudServer, HudSessionInfo};
 use shade_identity::{generate_session_seed, synthesize_persona, OsFamily, WebRtcMode};
 use shade_net::{
     is_same_loopback_port, resolve_network_mode, DestinationPolicy, DnsResolver, DohResolver,
@@ -387,212 +388,298 @@ fn run_launch(
         );
         return 1;
     };
-    let resolved = resolve_network_mode(proxy, direct_tunnel);
-    let watch_system_proxy = match (&resolved.source, &resolved.mode) {
-        (NetworkSource::AutoSystemProxy, NetworkMode::UpstreamProxy(url)) => Some(url.clone()),
-        _ => None,
-    };
-    ui::print_ok("engine:", &format!("{} ({})", engine.kind.label(), engine.path.display()));
-    ui::print_ok("network_mode:", &resolved.display_label());
-    ui::print_ok(
-        "ks_policy:",
-        &format!(
-            "{} · {}",
-            recovery_policy.display_label(),
-            if kill_on_trip { "Hard-Kill" } else { "Soft-Freeze" }
-        ),
-    );
+    let mut relaunch_url = url;
+    let exit_code = 'session: loop {
+        let resolved = resolve_network_mode(proxy.clone(), direct_tunnel);
+        let watch_system_proxy = match (&resolved.source, &resolved.mode) {
+            (NetworkSource::AutoSystemProxy, NetworkMode::UpstreamProxy(url)) => Some(url.clone()),
+            _ => None,
+        };
+        ui::print_ok("engine:", &format!("{} ({})", engine.kind.label(), engine.path.display()));
+        ui::print_ok("network_mode:", &resolved.display_label());
+        ui::print_ok(
+            "ks_policy:",
+            &format!(
+                "{} · {}",
+                recovery_policy.display_label(),
+                if kill_on_trip { "Hard-Kill" } else { "Soft-Freeze" }
+            ),
+        );
 
-    let probe = match HttpsEgressProbe::new(&resolved.mode, Duration::from_secs(6)) {
-        Ok(p) => Arc::new(p),
-        Err(err) => {
-            ui::print_fail("probe:", &err.to_string());
-            return 1;
-        }
-    };
-    let ks = KillSwitch::new_armed();
-    let (baseline, watchdog) = match VpnWatchdog::start(
-        probe,
-        ks.clone(),
-        WatchdogConfig {
-            interval: Duration::from_secs(interval_secs),
-            recovery_interval: Duration::from_secs(4),
-            max_consecutive_failures: 3,
-            fail_on_ipv6_leak: !allow_ipv6_leak,
-            recovery_policy: recovery_policy.clone(),
-            watch_system_proxy,
-        },
-    ) {
-        Ok(res) => res,
-        Err(err) => {
-            ui::print_fail("kill_switch:", &format!("Armed ({err})"));
-            return 1;
-        }
-    };
-    ui::print_ok("egress_ipv4:", &baseline.ipv4.to_string());
-    print_ipv6_status(&baseline.ipv6_status);
+        let probe = match HttpsEgressProbe::new(&resolved.mode, Duration::from_secs(6)) {
+            Ok(p) => Arc::new(p),
+            Err(err) => {
+                ui::print_fail("probe:", &err.to_string());
+                break 'session 1;
+            }
+        };
+        let ks = KillSwitch::new_armed();
+        let (baseline, watchdog) = match VpnWatchdog::start(
+            probe,
+            ks.clone(),
+            WatchdogConfig {
+                interval: Duration::from_secs(interval_secs),
+                recovery_interval: Duration::from_secs(4),
+                max_consecutive_failures: 3,
+                fail_on_ipv6_leak: !allow_ipv6_leak,
+                recovery_policy: recovery_policy.clone(),
+                watch_system_proxy,
+            },
+        ) {
+            Ok(res) => res,
+            Err(err) => {
+                ui::print_fail("kill_switch:", &format!("Armed ({err})"));
+                break 'session 1;
+            }
+        };
+        ui::print_ok("egress_ipv4:", &baseline.ipv4.to_string());
+        print_ipv6_status(&baseline.ipv6_status);
 
-    let geo_client = match OnlineGeoClient::new(&resolved.mode, Duration::from_secs(6)) {
-        Ok(c) => c,
-        Err(err) => {
-            ui::print_fail("geoip:", &err.to_string());
-            watchdog.stop();
-            return 1;
-        }
-    };
-    let geo = match geo_client.lookup_ip(IpAddr::V4(baseline.ipv4)) {
-        Ok(g) => g,
-        Err(err) => {
-            ui::print_fail("geoip:", &err.to_string());
-            watchdog.stop();
-            return 1;
-        }
-    };
-    ui::print_ok("timezone:", &geo.timezone);
-    ui::print_ok("locale:", &format!("{} | {}", geo.locale, geo.accept_language));
+        let geo_client = match OnlineGeoClient::new(&resolved.mode, Duration::from_secs(6)) {
+            Ok(c) => c,
+            Err(err) => {
+                ui::print_fail("geoip:", &err.to_string());
+                watchdog.stop();
+                break 'session 1;
+            }
+        };
+        let geo = match geo_client.lookup_ip(IpAddr::V4(baseline.ipv4)) {
+            Ok(g) => g,
+            Err(err) => {
+                ui::print_fail("geoip:", &err.to_string());
+                watchdog.stop();
+                break 'session 1;
+            }
+        };
+        ui::print_ok("timezone:", &geo.timezone);
+        ui::print_ok("locale:", &format!("{} | {}", geo.locale, geo.accept_language));
 
-    let resolver: Arc<dyn DnsResolver> = Arc::new(DohResolver::default_tunnel(Duration::from_secs(5)));
-    let gw = match GatewayServer::start(
-        GatewayConfig {
-            bind_port: 0,
-            network_mode: resolved.mode.clone(),
-            policy: DestinationPolicy::strict(),
-            resolver,
-            auth: None,
-            connect_timeout: Duration::from_secs(10),
-            on_upstream_error: Some(watchdog.trigger()),
-        },
-        ks.clone(),
-    ) {
-        Ok(h) => h,
-        Err(err) => {
-            ui::print_fail("gateway:", &format!("failed to start ({err})"));
-            watchdog.stop();
-            return 1;
-        }
-    };
-    ui::print_ok("gateway:", &format!("socks5h://{}", gw.local_addr()));
+        let resolver: Arc<dyn DnsResolver> =
+            Arc::new(DohResolver::default_tunnel(Duration::from_secs(5)));
+        let gw = match GatewayServer::start(
+            GatewayConfig {
+                bind_port: 0,
+                network_mode: resolved.mode.clone(),
+                policy: DestinationPolicy::strict(),
+                resolver,
+                auth: None,
+                connect_timeout: Duration::from_secs(10),
+                on_upstream_error: Some(watchdog.trigger()),
+            },
+            ks.clone(),
+        ) {
+            Ok(h) => h,
+            Err(err) => {
+                ui::print_fail("gateway:", &format!("failed to start ({err})"));
+                watchdog.stop();
+                break 'session 1;
+            }
+        };
+        ui::print_ok("gateway:", &format!("socks5h://{}", gw.local_addr()));
 
-    let persona = synthesize_persona(&geo, OsFamily::current(), webrtc, generate_session_seed());
-    let mut profile = match EphemeralProfile::create(gw.local_addr().port(), &persona) {
-        Ok(p) => p,
-        Err(err) => {
-            ui::print_fail("profile:", &format!("failed to create ({err})"));
-            watchdog.stop();
-            gw.shutdown();
-            return 1;
-        }
-    };
-    ui::print_ok("session:", &persona.session_id);
-    let webrtc_label = match webrtc {
-        WebRtcMode::Off => "off (disabled)",
-        WebRtcMode::ProxyOnly => "proxy-only (no host candidates)",
-    };
-    ui::print_ok("webrtc:", webrtc_label);
-
-    let start_info = StartPageInfo {
-        egress_ip: baseline.ipv4.to_string(),
-        location: if geo.city.is_empty() {
+        let persona = synthesize_persona(&geo, OsFamily::current(), webrtc, generate_session_seed());
+        let webrtc_label = match webrtc {
+            WebRtcMode::Off => "off (disabled)",
+            WebRtcMode::ProxyOnly => "proxy-only (no host candidates)",
+        };
+        let location = if geo.city.is_empty() {
             geo.country_code.clone()
         } else {
             format!("{} / {}", geo.country_code, geo.city)
-        },
-        timezone: geo.timezone.clone(),
-        locale: geo.locale.clone(),
-        ks_policy: format!(
+        };
+        let ks_label = format!(
             "{} · {}",
             recovery_policy.display_label(),
             if kill_on_trip { "Hard-Kill" } else { "Soft-Freeze" }
-        ),
-        webrtc_label: webrtc_label.to_string(),
-        gateway_port: gw.local_addr().port(),
-        session_id: persona.session_id.clone(),
-        version: version_string(),
-    };
-    let _ = profile.write_start_page(&start_info);
+        );
 
-    let mut running = match RunningEngine::spawn(LaunchSpec {
-        engine: &engine,
-        profile: &profile,
-        persona: &persona,
-        start_url: url.as_deref(),
-    }) {
-        Ok(r) => r,
-        Err(err) => {
-            ui::print_fail("launch:", &format!("failed to spawn browser ({err})"));
-            let _ = profile.burn();
-            watchdog.stop();
-            gw.shutdown();
-            return 1;
-        }
-    };
+        let hud = match HudServer::start(
+            HudSessionInfo {
+                egress_ip: baseline.ipv4.to_string(),
+                location: location.clone(),
+                timezone: geo.timezone.clone(),
+                locale: geo.locale.clone(),
+                ks_policy: ks_label.clone(),
+                webrtc_label: webrtc_label.to_string(),
+                gateway_port: gw.local_addr().port(),
+                session_id: persona.session_id.clone(),
+                version: version_string(),
+            },
+            ks.clone(),
+        ) {
+            Ok(h) => h,
+            Err(err) => {
+                ui::print_fail("hud:", &format!("failed to start ({err})"));
+                watchdog.stop();
+                gw.shutdown();
+                break 'session 1;
+            }
+        };
+        ui::print_ok(
+            "hud:",
+            &format!("http://127.0.0.1:{} (token-locked · live)", hud.port()),
+        );
 
-    ui::print_ok("status:", "Ghost Browser running (zero-trace · Kill-Switch active)");
-    let mut exit_code = 0;
-    let mut last_state = KillSwitchState::Open;
-    let mut last_country = geo.country_code.clone();
-    let mut last_blocked = 0u64;
-    loop {
-        let cur_state = ks.state();
-        if cur_state != last_state {
-            match &cur_state {
-                KillSwitchState::Tripped { reason } => {
-                    if kill_on_trip {
-                        ui::print_fail("kill_switch:", &format!("{reason} — terminating browser"));
-                        running.terminate();
-                        exit_code = 3;
-                        break;
+        let mut profile = match EphemeralProfile::create_with_hud(
+            gw.local_addr().port(),
+            Some(hud.port()),
+            &persona,
+        ) {
+            Ok(p) => p,
+            Err(err) => {
+                ui::print_fail("profile:", &format!("failed to create ({err})"));
+                hud.shutdown();
+                watchdog.stop();
+                gw.shutdown();
+                break 'session 1;
+            }
+        };
+        ui::print_ok("session:", &persona.session_id);
+        ui::print_ok("webrtc:", webrtc_label);
+
+        let start_info = StartPageInfo {
+            egress_ip: baseline.ipv4.to_string(),
+            location,
+            timezone: geo.timezone.clone(),
+            locale: geo.locale.clone(),
+            ks_policy: ks_label,
+            webrtc_label: webrtc_label.to_string(),
+            gateway_port: gw.local_addr().port(),
+            session_id: persona.session_id.clone(),
+            version: version_string(),
+        };
+        let _ = profile.write_start_page(&start_info);
+
+        let hud_start = hud.start_url();
+        let effective_url = relaunch_url.as_deref().or(Some(hud_start.as_str()));
+        let mut running = match RunningEngine::spawn(LaunchSpec {
+            engine: &engine,
+            profile: &profile,
+            persona: &persona,
+            start_url: effective_url,
+        }) {
+            Ok(r) => r,
+            Err(err) => {
+                ui::print_fail("launch:", &format!("failed to spawn browser ({err})"));
+                let _ = profile.burn();
+                hud.shutdown();
+                watchdog.stop();
+                gw.shutdown();
+                break 'session 1;
+            }
+        };
+
+        ui::print_ok("status:", "Ghost Browser running (zero-trace · Kill-Switch active)");
+        let mut session_exit = 0;
+        let mut should_burn = false;
+        let mut last_state = KillSwitchState::Open;
+        let mut last_country = geo.country_code.clone();
+        let mut last_blocked = 0u64;
+        let mut last_block_log: Option<Instant> = None;
+        loop {
+            if let Some(action) = hud.take_action() {
+                match action {
+                    HudAction::BurnAndRelaunch => {
+                        ui::print_warn(
+                            "burn:",
+                            "Burn & New Session requested — wiping identity and relaunching...",
+                        );
+                        should_burn = true;
                     }
-                    ui::print_fail(
-                        "kill_switch:",
-                        &format!("FROZEN ({reason}) — all browser traffic blocked, waiting for recovery..."),
-                    );
+                    HudAction::ShutdownSession => {
+                        ui::print_ok(
+                            "session:",
+                            "closed from Ghost UI — burning ephemeral profile",
+                        );
+                    }
                 }
-                KillSwitchState::Open => {
-                    ui::print_ok("kill_switch:", "RECOVERED — traffic resumed");
-                    if let Some(cc) = watchdog.current_country() {
-                        if !cc.eq_ignore_ascii_case(&last_country) {
-                            ui::print_warn(
-                                "country:",
-                                &format!("active IP moved to {cc} (browser TZ/locale still matches {last_country})"),
-                            );
-                            last_country = cc;
+                running.terminate();
+                break;
+            }
+
+            let cur_state = ks.state();
+            if cur_state != last_state {
+                match &cur_state {
+                    KillSwitchState::Tripped { reason } => {
+                        if kill_on_trip {
+                            ui::print_fail("kill_switch:", &format!("{reason} — terminating browser"));
+                            running.terminate();
+                            session_exit = 3;
+                            break;
+                        }
+                        ui::print_fail(
+                            "kill_switch:",
+                            &format!("FROZEN ({reason}) — all browser traffic blocked, waiting for recovery..."),
+                        );
+                    }
+                    KillSwitchState::Open => {
+                        last_block_log = None;
+                        ui::print_ok("kill_switch:", "RECOVERED — traffic resumed");
+                        if let Some(cc) = watchdog.current_country() {
+                            if !cc.eq_ignore_ascii_case(&last_country) {
+                                ui::print_warn(
+                                    "country:",
+                                    &format!("active IP moved to {cc} (browser TZ/locale still matches {last_country})"),
+                                );
+                                last_country = cc;
+                            }
                         }
                     }
+                    KillSwitchState::Armed => {}
                 }
-                KillSwitchState::Armed => {}
+                last_state = cur_state;
             }
-            last_state = cur_state;
+
+            if !ks.is_open() {
+                let blocked_now = ks.blocked_count();
+                if blocked_now > last_blocked {
+                    let should_log = last_block_log
+                        .map(|t| t.elapsed() >= Duration::from_secs(10))
+                        .unwrap_or(true);
+                    if should_log {
+                        last_blocked = blocked_now;
+                        last_block_log = Some(Instant::now());
+                        ui::print_warn(
+                            "gateway:",
+                            &format!("blocked browser request(s) while frozen (total: {last_blocked})"),
+                        );
+                    }
+                }
+            }
+
+            match running.try_exited() {
+                Ok(Some(_)) => {
+                    ui::print_ok("session:", "browser closed — burning ephemeral profile");
+                    break;
+                }
+                Ok(None) => thread::sleep(Duration::from_millis(200)),
+                Err(err) => {
+                    ui::print_warn("monitor:", &format!("process check error ({err})"));
+                    break;
+                }
+            }
         }
 
-        if !ks.is_open() {
-            let blocked_now = ks.blocked_count();
-            if blocked_now > last_blocked {
-                last_blocked = blocked_now;
-                ui::print_warn(
-                    "gateway:",
-                    &format!("blocked browser request(s) while frozen (total: {last_blocked})"),
-                );
-            }
+        hud.shutdown();
+        watchdog.stop();
+        gw.shutdown();
+        match profile.burn() {
+            Ok(()) => ui::print_ok("cleanup:", "ephemeral profile wiped"),
+            Err(err) => ui::print_warn(
+                "cleanup:",
+                &format!(
+                    "ephemeral profile wipe incomplete ({err}); path: {}",
+                    profile.path().display()
+                ),
+            ),
         }
 
-        match running.try_exited() {
-            Ok(Some(_)) => {
-                ui::print_ok("session:", "browser closed — burning ephemeral profile");
-                break;
-            }
-            Ok(None) => thread::sleep(Duration::from_millis(200)),
-            Err(err) => {
-                ui::print_warn("monitor:", &format!("process check error ({err})"));
-                break;
-            }
+        if should_burn {
+            relaunch_url = None;
+            continue 'session;
         }
-    }
-
-    let _ = profile.burn();
-    watchdog.stop();
-    gw.shutdown();
-    ui::print_ok("cleanup:", "ephemeral profile wiped");
+        break 'session session_exit;
+    };
     exit_code
 }
 
