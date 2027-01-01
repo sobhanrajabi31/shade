@@ -4,7 +4,7 @@
 
 ## Core Invariant
 
-No packet leaves the engine until `shade-core` verifies egress IP, resolves offline GeoIP, synthesizes a consistent persona, and opens the local gateway proxy. On tunnel drop or IP drift, the Kill-Switch trips fail-closed and severs active sockets.
+No packet leaves the engine until `shade-core` verifies egress IP, resolves RAM-only online GeoIP, synthesizes a consistent persona, and opens the local gateway proxy. On tunnel drop or IP drift, the Kill-Switch freezes traffic fail-closed (RFC 1928 `REP=0x02`) and severs active sockets.
 
 ## System Diagram
 
@@ -19,7 +19,7 @@ No packet leaves the engine until `shade-core` verifies egress IP, resolves offl
 |                                                                         |
 |  +-------------------+   +------------------+   +--------------------+  |
 |  | shade-net         |-->| shade-geo        |-->| shade-identity     |  |
-|  | VPN/TUN Watchdog  |   | MMDB + Auto-Sync |   | Persona Generator  |  |
+|  | VPN/TUN Watchdog  |   | Online RAM-Only  |   | Persona Generator  |  |
 |  +---------+---------+   +------------------+   +---------+----------+  |
 |            | Egress / Kill                                | JSON Config |
 |            v                                              |             |
@@ -36,8 +36,8 @@ No packet leaves the engine until `shade-core` verifies egress IP, resolves offl
                    |                            |           |
                    v                            v           v
 +-------------------------------------------------------------------------+
-|        LAYER 2: STRIPPED GECKO ENGINE                                   |
-|        Phase 2: Camoufox backend  |  Phase 6: Custom Firefox ESR        |
+|        LAYER 2: PORTABLE FIREFOX ESR / GECKO                            |
+|        Runtime-hardened profile + dark Ghost UI + native C++ FPP        |
 |                                                                         |
 |  - C++-level fingerprint spoofing (no JS prototype overrides)           |
 |  - Ghost UI skin (userChrome + minimal HUD pill)                        |
@@ -49,7 +49,8 @@ No packet leaves the engine until `shade-core` verifies egress IP, resolves offl
 
 ### `shade-net` (Local Gateway Proxy, DoH & Kill-Switch)
 - Binds `127.0.0.1:<port>` (SOCKS5 `CONNECT` only; `BIND`/`UDP ASSOCIATE` rejected with `0x07`, optional RFC 1929 auth).
-- **Fail-Closed:** drops traffic while `KillSwitchState` is `Armed` or `Tripped`; `trip()` severs live TCP pairs atomically.
+- **Fail-Closed & Soft-Freeze:** drops traffic while `KillSwitchState` is `Armed` or `Tripped`, replies RFC 1928 `REP=0x02` while frozen, tracks blocked request count, and recovers automatically under `StrictIp` or `Blocklist` policy.
+- **Event-driven watchdog (`watchdog.rs`):** reacts immediately to Windows `NotifyRouteChange` (TUN) and `RegNotifyChangeKeyValue` (System Proxy) plus passive gateway upstream errors, backed by calm 30s multi-endpoint IPv4 probes (`api.ip.sb`, `api4.ipify.org`, `ipv4.icanhazip.com`, `ifconfig.me`).
 - **Two egress modes:** `SystemVpnTunnel` (default) and `UpstreamProxy(url)` (`socks5://`, `socks5h://`, `http://`).
 - **Zero-OS-DNS, Zero-ECS DoH (`crates/shade-net/src/dns.rs`):** RFC 8484 resolver with IP-literal defaults (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`), `ARCOUNT = 0`, RAM-only TTL cache (`30–300s`), and `validate_resolved_ipv4` anti-DNS-rebinding gate (`REP=0x02`).
 - **Anti-leak policy (`policy.rs`):** blocks loopback, RFC1918, CGNAT, link-local, multicast, IPv6 dual-stack (by default), and internal hostnames.
@@ -63,8 +64,8 @@ No packet leaves the engine until `shade-core` verifies egress IP, resolves offl
 - Uses `/dev/shm` on Linux when writable (else temp dir), zero-overwrites sensitive files on `burn()` / `Drop`, and cleans stale `shade-session-*` dirs on startup.
 
 ### `shade-engine` (Engine Discovery & Supervisor)
-- Discovers `S·H·A·D·E Engine` (preferred), Camoufox (optional fallback), or system Firefox (`--engine` -> `SHADE_ENGINE_PATH` -> `<exe_dir>/engine/` -> `<exe_dir>/../engine/` -> `PATH` -> system Firefox).
-- Spawns isolated `-no-remote -profile <dir>` process with `TZ`, `MOZ_CRASHREPORTER_DISABLE=1`, `SHADE_SESSION_ID`, `SHADE_CONFIG_PATH` (`shade.config.json`), and optional `CAMOU_CONFIG_*`; terminates immediately if `KillSwitch` trips.
+- Discovers `S·H·A·D·E Engine` (preferred), Camoufox (optional fallback), or portable/system Firefox (`core/firefox.exe`, `firefox/firefox*`) via `--engine` -> `SHADE_ENGINE_PATH` -> `<exe_dir>/engine/` -> `<exe_dir>/../engine/` -> `PATH` -> system Firefox.
+- Spawns isolated `-no-remote -profile <dir>` process (`-wait-for-browser` + Win32 Job Object tree tracking on Windows) with `TZ`, `MOZ_CRASHREPORTER_DISABLE=1`, `SHADE_SESSION_ID`, `SHADE_CONFIG_PATH` (`shade.config.json`), and optional `CAMOU_CONFIG_*`; terminates the entire tree on `--kill-on-trip`.
 
 ### `shade-geo` (RAM-Only Online GeoIP & ASN)
 - Queries `https://api.ip.sb/geoip/<ip>` with `https://ipwho.is/<ip>` fallback over HTTPS (`redirects(0)`, `16 KiB` cap, strict host allowlist, `std`-only JSON parser in `json.rs`).
@@ -92,9 +93,12 @@ shade/
 │       ├── pages.yml             # GitHub Pages build & deploy
 │       └── sync-release-notes.yml # CHANGELOG.md -> Release Notes & README sync
 ├── crates/
-│   ├── shade-core/               # Core types and version formatting
-│   ├── shade-geo/                # MMDB v2 reader, tz_locale, SHA-256, auto-sync
-│   ├── shade-net/                # SOCKS5 gateway, DoH, policy, probe, Kill-Switch
+│   ├── shade-core/               # Core types, SemVer 2.0.0 parser & formatting
+│   ├── shade-geo/                # RAM-only online GeoIP (api.ip.sb / ipwho.is)
+│   ├── shade-net/                # SOCKS5 gateway, DoH, policy, watchdog, Kill-Switch
+│   ├── shade-identity/           # IP-matched persona synthesizer & config JSON
+│   ├── shade-ephemeral/          # Disposable profile, user.js, dark Ghost UI CSS
+│   ├── shade-engine/             # Engine discovery & Win32 Job Object supervisor
 │   └── shade-cli/                # Interactive console & CLI (`shade` binary)
 ├── docs/
 │   ├── ARCHITECTURE.md
@@ -114,5 +118,5 @@ shade/
 
 ## CI/CD Split
 
-- **Fast Rust pipeline (every push, <5 min):** `build.yml` builds Windows x64, Linux x64, macOS ARM64/Intel, Source archive, and `shade-geoip.mmdb.gz` + `.sha256`.
+- **Fast Rust pipeline (every push, <5 min):** `build.yml` builds Windows x64, Linux x64, macOS ARM64/Intel, Source archive, and `SHA256SUMS.txt`.
 - **Engine pipeline (Phase 6, monthly):** dedicated Firefox ESR + stripped `mozconfig` + `sccache` workflow so routine Rust commits never recompile C++.

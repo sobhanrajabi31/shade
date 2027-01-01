@@ -10,7 +10,8 @@ Public repository (`MPL-2.0`). 100% cloud builds on GitHub Actions. Primary egre
 | 1 | Networking, GeoIP & Kill-Switch | `shade-net` SOCKS5 gateway (`127.0.0.1:<port>`), `SystemVpnTunnel` watchdog, `UpstreamProxy` chaining, fail-closed Kill-Switch, `shade-geo` offline MMDB | Offline tests verify socket severance on trip and IP -> city/timezone/locale lookup. |
 | 1.5 | Single-Tunnel Encrypted DoH | Zero-OS-DNS, zero-ECS RFC 8484 DoH resolver (`shade-net::dns`) with IP-literal endpoints, RAM TTL cache, anti-DNS-rebinding gate | Gateway resolves domains inside the tunnel without touching OS DNS or sending ECS. |
 | 1.6 | Interactive Console & Online GeoIP | TrueColor 3D console, dedicated sub-screens, Linux desktop double-click launch, RAM-only `api.ip.sb` + `ipwho.is` GeoIP/ASN, Two-Audience release docs | Clean official `v0.1.0` published on `main` with stale pre-releases removed. |
-| 2 | Ghost Browser MVP (Camoufox) | `shade-identity` (`CAMOU_CONFIG_*`), `shade-ephemeral` RAM/temp profile + `Burn`, OS Location/Wi-Fi BSSID lock, optional ASN/Hosting warning, Camoufox backend | Single `shade` command opens a browser matched to VPN IP; closing/burning leaves zero disk trace. |
+| 1.7 | Smart IPv6 & Auto System Proxy (`v0.1.1`) | Region-aware `Ipv6Status` (`None` / `Tunneled` / `Leaked`) and automatic OS System Proxy / TUN detection | Dual-stack VPNs open cleanly without false leak alerts; zero manual proxy flags. |
+| 2 | Ghost Browser MVP (`v0.2.0-test`) | `shade-identity`, `shade-ephemeral` (`user.js` + dark Ghost UI + C++ FPP + runtime stripping), `shade-engine` (Win32 Job Object), Soft-Freeze hybrid watchdog (`StrictIp` / `Blocklist`) | Single `shade launch` opens a dark zero-trace Firefox ESR session matched to VPN IP with instant TUN freeze. |
 | 3 | `shade-qa-mcp` & Audit Harness | Local `tools/stealth-harness/` + Python `tools/shade-qa-mcp/` (`fetch_ci_build`, `launch_and_screenshot`, `run_stealth_audit`, `simulate_vpn_drop`, `verify_zero_trace`) | Automated audit captures screenshots, runs leak/FP checks, and verifies zero disk residue. |
 | 4 | Minimal Ghost UI | `ui/` (`userChrome.css`, `policies.json`), stripped chrome, `S·H·A·D·E` start page, live HUD pill (token WS), Kill-Switch interstitial, `Burn` shortcut | UI verified across screenshots via `shade-qa-mcp`. |
 | 5 | Deep Hardening | Worker/ServiceWorker parity, `ClientRects`, WebGL/Audio session consistency, font allowlist, TLS/HTTP2 checks | 100% pass rate on `stealth-harness` matrix with no main-thread vs worker mismatch. |
@@ -29,7 +30,8 @@ Public repository (`MPL-2.0`). 100% cloud builds on GitHub Actions. Primary egre
 - [x] Two-Audience `concise-release-docs` skill, `scripts/render_release_notes.py`, `README.fa.md`, issue templates, `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`
 
 ### Phase 2 (Ghost Browser MVP — `v0.2.0-test`)
-- [x] `shade-identity` (`Persona`, city-radius jitter, Gecko-native `CAMOU_CONFIG_*` chunking)
-- [x] `shade-ephemeral` (hardened `user.js`, `/dev/shm` / temp root, zero-overwrite `burn()`, stale cleanup)
-- [x] `shade-engine` (Camoufox / Firefox discovery, `TZ` + `CAMOU_CONFIG_*` launcher, `terminate()` on Kill-Switch)
+- [x] `shade-identity` (`Persona`, city-radius jitter, `shade.config.json` & `CAMOU_CONFIG_*` chunking)
+- [x] `shade-ephemeral` (hardened `user.js`, dark Ghost UI CSS, C++ FPP, `/dev/shm` / temp root, zero-overwrite `burn()`, stale cleanup)
+- [x] `shade-engine` (portable Firefox ESR / Camoufox discovery, `-wait-for-browser` + Win32 Job Object, `TZ` + `SHADE_CONFIG_PATH`)
+- [x] Hybrid event-driven watchdog (`NotifyRouteChange` + `RegNotifyChangeKeyValue`) with Soft-Freeze (`StrictIp` / `Blocklist`) and RFC 1928 `REP=0x02`
 - [x] `shade launch` CLI command and interactive menu `[1] Launch Ghost Browser`
