@@ -250,6 +250,13 @@ mod tests {
         assert!(js.contains("media.eme.enabled\", false"));
         assert!(js.contains("browser.download.useDownloadDir\", false"));
         assert!(js.contains("pdfjs.disabled\", false"));
+        assert!(js.contains("services.settings.server\", \"data:,\""));
+        assert!(js.contains("datareporting.usage.uploadEnabled\", false"));
+        assert!(js.contains("media.gmp-manager.url\", \"\""));
+        assert!(js.contains("browser.region.network.url\", \"\""));
+        assert!(js.contains("extensions.systemAddon.update.enabled\", false"));
+        assert!(js.contains("browser.safebrowsing.provider.mozilla.updateURL\", \"\""));
+        assert!(js.contains("security.OCSP.enabled\", 0"));
         let css = chrome::render_user_chrome_css();
         assert!(css.contains("#reader-mode-button"));
         assert!(css.contains("#context-take-screenshot"));
