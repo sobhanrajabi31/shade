@@ -73,7 +73,17 @@ impl IpcHandle {
 
     fn stop_inner(&mut self) {
         self.stopped.store(true, Ordering::Release);
-        let _ = ipc_ping(&self.endpoint);
+        #[cfg(target_os = "windows")]
+        {
+            let _ = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(format!(r"\\.\pipe\{}", self.endpoint));
+        }
+        #[cfg(unix)]
+        {
+            let _ = ipc_ping(&self.endpoint);
+        }
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
@@ -249,10 +259,14 @@ fn start_impl(
         fn LocalFree(h_mem: *mut c_void) -> *mut c_void;
     }
 
-    let pipe_path: Vec<u16> = format!(r"\\.\pipe\{endpoint}\0").encode_utf16().collect();
-    // SDDL: SYSTEM (SY), Built-in Administrators (BA), Interactive User (IU) only.
-    let sddl: Vec<u16> = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;IU)\0"
+    let pipe_path: Vec<u16> = format!(r"\\.\pipe\{endpoint}")
         .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    // SDDL: SYSTEM (SY), Built-in Administrators (BA), Interactive User (IU) only.
+    let sddl: Vec<u16> = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;IU)"
+        .encode_utf16()
+        .chain(std::iter::once(0))
         .collect();
 
     Ok(std::thread::spawn(move || {
@@ -340,11 +354,28 @@ pub fn ipc_send(endpoint: &str, msg: &str) -> Result<String, String> {
     use std::io::{Read, Write};
 
     let pipe_path = format!(r"\\.\pipe\{endpoint}");
-    let mut file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&pipe_path)
-        .map_err(|err| format!("IPC pipe open failed: {err}"))?;
+    let mut last_err = None;
+    let mut file_opt = None;
+    for _ in 0..5 {
+        match OpenOptions::new().read(true).write(true).open(&pipe_path) {
+            Ok(f) => {
+                file_opt = Some(f);
+                break;
+            }
+            Err(err) => {
+                last_err = Some(err);
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+    }
+    let mut file = file_opt.ok_or_else(|| {
+        format!(
+            "IPC pipe open failed: {}",
+            last_err
+                .map(|e| e.to_string())
+                .unwrap_or_else(|| "unknown error".to_string())
+        )
+    })?;
     file.write_all(format!("{msg}\n").as_bytes())
         .map_err(|err| format!("IPC pipe write failed: {err}"))?;
     file.flush()
