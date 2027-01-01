@@ -73,10 +73,10 @@ impl GatewayServer {
                     Err(_) => continue,
                 };
                 if !ks_bg.is_open() {
-                    ks_bg.record_blocked();
+                    let ks_rej = ks_bg.clone();
                     let cfg_rej = Arc::clone(&cfg);
                     thread::spawn(move || {
-                        let _ = reject_frozen_client(stream, &cfg_rej);
+                        let _ = reject_frozen_client(stream, &cfg_rej, &ks_rej);
                     });
                     continue;
                 }
@@ -189,6 +189,17 @@ fn handle_client(
             "SOCKS5 command {} rejected (CONNECT only)",
             req_head[1]
         )));
+    }
+
+    // Sinkhole hardcoded browser background hosts without counting them as user blocks.
+    if let SocksTarget::Domain(host, _) = &target {
+        if DestinationPolicy::is_browser_noise_host(host) {
+            let _ = send_reply(&mut client, 0x02);
+            let _ = client.shutdown(Shutdown::Write);
+            return Err(NetError::PolicyDenied(format!(
+                "blocked browser background host {host}"
+            )));
+        }
     }
 
     // Check Kill-Switch before touching the network.
@@ -319,27 +330,44 @@ fn read_target(client: &mut TcpStream, atyp: u8) -> Result<SocksTarget, NetError
     }
 }
 
-fn reject_frozen_client(mut client: TcpStream, config: &GatewayConfig) -> Result<(), NetError> {
+fn reject_frozen_client(
+    mut client: TcpStream,
+    config: &GatewayConfig,
+    ks: &KillSwitch,
+) -> Result<(), NetError> {
     let short = Duration::from_millis(500);
     client.set_read_timeout(Some(short))?;
     client.set_write_timeout(Some(short))?;
 
+    let mut is_noise = false;
     let mut header = [0u8; 2];
     if client.read_exact(&mut header).is_ok() && header[0] == 0x05 {
         let mut methods = vec![0u8; header[1] as usize];
         let _ = client.read_exact(&mut methods);
-        if config.auth.is_some() {
+        if let Some(auth) = &config.auth {
             let _ = client.write_all(&[0x05, 0x02]);
+            let _ = client.flush();
+            if verify_rfc1929_auth(&mut client, auth).is_err() {
+                let _ = client.shutdown(Shutdown::Write);
+                return Ok(());
+            }
         } else {
             let _ = client.write_all(&[0x05, 0x00]);
+            let _ = client.flush();
         }
-        let _ = client.flush();
 
         let mut req_head = [0u8; 4];
         if client.read_exact(&mut req_head).is_ok() && req_head[0] == 0x05 {
-            let _ = read_target(&mut client, req_head[3]);
+            let target = read_target(&mut client, req_head[3]);
+            is_noise = matches!(
+                target,
+                Ok(SocksTarget::Domain(ref h, _)) if DestinationPolicy::is_browser_noise_host(h)
+            );
             let _ = send_reply(&mut client, 0x02);
         }
+    }
+    if !is_noise {
+        ks.record_blocked();
     }
     let _ = client.shutdown(Shutdown::Write);
     Ok(())

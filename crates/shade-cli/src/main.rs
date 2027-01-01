@@ -4,7 +4,7 @@ use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use shade_core::{format_version, format_version_channel, KillSwitchState, NetworkMode, SessionConfig};
 use shade_engine::{discover_engine, LaunchSpec, RunningEngine};
@@ -575,6 +575,7 @@ fn run_launch(
         let mut last_state = KillSwitchState::Open;
         let mut last_country = geo.country_code.clone();
         let mut last_blocked = 0u64;
+        let mut last_block_log: Option<Instant> = None;
         loop {
             if let Some(action) = hud.take_action() {
                 match action {
@@ -612,6 +613,7 @@ fn run_launch(
                         );
                     }
                     KillSwitchState::Open => {
+                        last_block_log = None;
                         ui::print_ok("kill_switch:", "RECOVERED — traffic resumed");
                         if let Some(cc) = watchdog.current_country() {
                             if !cc.eq_ignore_ascii_case(&last_country) {
@@ -631,11 +633,17 @@ fn run_launch(
             if !ks.is_open() {
                 let blocked_now = ks.blocked_count();
                 if blocked_now > last_blocked {
-                    last_blocked = blocked_now;
-                    ui::print_warn(
-                        "gateway:",
-                        &format!("blocked browser request(s) while frozen (total: {last_blocked})"),
-                    );
+                    let should_log = last_block_log
+                        .map(|t| t.elapsed() >= Duration::from_secs(10))
+                        .unwrap_or(true);
+                    if should_log {
+                        last_blocked = blocked_now;
+                        last_block_log = Some(Instant::now());
+                        ui::print_warn(
+                            "gateway:",
+                            &format!("blocked browser request(s) while frozen (total: {last_blocked})"),
+                        );
+                    }
                 }
             }
 
