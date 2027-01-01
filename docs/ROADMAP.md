@@ -35,3 +35,8 @@ Public repository (`MPL-2.0`). 100% cloud builds on GitHub Actions. Primary egre
 - [x] `shade-engine` (portable Firefox ESR / Camoufox discovery, `-wait-for-browser` + Win32 Job Object, `TZ` + `SHADE_CONFIG_PATH`)
 - [x] Hybrid event-driven watchdog (`NotifyRouteChange` + `RegNotifyChangeKeyValue`) with Soft-Freeze (`StrictIp` / `Blocklist`) and RFC 1928 `REP=0x02`
 - [x] `shade launch` CLI command and interactive menu `[1] Launch Ghost Browser`
+
+### Phase 4 (Live Ghost UI & Burn Control — `v0.3.0-test`)
+- [x] `shade-hud` token-locked localhost server (`GET /`, `/killswitch`, `/api/status`, `POST /api/burn`, `POST /api/close`)
+- [x] Scoped `network.proxy.no_proxies_on` bypass strictly for `127.0.0.1:<hud_port>`
+- [x] One-click `Burn & New Session` auto-relaunch loop in `shade launch`

@@ -7,11 +7,12 @@ members = [
     "crates/shade-identity",
     "crates/shade-ephemeral",
     "crates/shade-engine",
+    "crates/shade-hud",
     "crates/shade-cli",
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "MPL-2.0"
 repository = "https://github.com/sobhanrajabi31/shade"

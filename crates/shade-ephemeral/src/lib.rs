@@ -93,10 +93,19 @@ pub struct EphemeralProfile {
 impl EphemeralProfile {
     /// Create a fresh ephemeral profile directory populated with hardened `user.js`.
     pub fn create(gateway_port: u16, persona: &Persona) -> std::io::Result<Self> {
+        Self::create_with_hud(gateway_port, None, persona)
+    }
+
+    /// Create an ephemeral profile allowing direct access ONLY to `127.0.0.1:<hud_port>`.
+    pub fn create_with_hud(
+        gateway_port: u16,
+        hud_port: Option<u16>,
+        persona: &Persona,
+    ) -> std::io::Result<Self> {
         let root = ephemeral_root();
         let dir = root.join(format!("{SESSION_PREFIX}{}", persona.session_id));
         fs::create_dir_all(&dir)?;
-        let user_js = prefs::render_user_js(gateway_port, persona);
+        let user_js = prefs::render_user_js_with_hud(gateway_port, hud_port, persona);
         fs::write(dir.join("user.js"), user_js)?;
         fs::write(dir.join("shade.config.json"), persona.to_shade_config_json())?;
         let chrome_dir = dir.join("chrome");
@@ -251,6 +260,13 @@ mod tests {
         assert!(js.contains("media.peerconnection.enabled\", true"));
         assert!(js.contains("media.peerconnection.ice.no_host\", true"));
         assert!(js.contains("media.peerconnection.ice.proxy_only_if_behind_proxy\", true"));
+    }
+
+    #[test]
+    fn user_js_scopes_hud_bypass_to_exact_port() {
+        let p = sample_persona(WebRtcMode::Off, 12349);
+        let js = prefs::render_user_js_with_hud(19080, Some(45123), &p);
+        assert!(js.contains("network.proxy.no_proxies_on\", \"127.0.0.1:45123\""));
     }
 
     #[test]

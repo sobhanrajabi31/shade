@@ -2,6 +2,19 @@
 
 All notable changes to S·H·A·D·E follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2027-01-01
+
+### Highlights
+
+- **Live Ghost HUD:** Opens a dark session dashboard that updates Kill-Switch status and blocked request counts in real time even while traffic is frozen.
+- **One-Click Burn & New Session:** Wipes the current identity and profile, then launches a fresh Ghost session directly from the browser start page or Kill-Switch screen.
+- **Dedicated Kill-Switch Page:** Displays a clean dark freeze screen with the active reason and automatic return once your VPN recovers.
+
+### Technical Changes
+
+- **Token-locked localhost HUD (`crates/shade-hud/`):** Add `std`-only `HudServer` bound to `127.0.0.1:0` with 128-bit RAM token, constant-time `ct_eq`, strict `Host`/`Origin` anti-CSRF checks, CSP headers, `GET /`, `GET /killswitch`, `GET /api/status`, `POST /api/burn`, and `POST /api/close`.
+- **Scoped proxy bypass & relaunch loop (`crates/shade-ephemeral/src/{prefs,lib}.rs`, `crates/shade-cli/`):** Add `render_user_js_with_hud` setting `network.proxy.no_proxies_on` strictly to `127.0.0.1:<hud_port>`, and wrap `run_launch` in `'session: loop` handling `HudAction::BurnAndRelaunch` and `HudAction::ShutdownSession`.
+
 ## [0.2.0] - 2026-12-30
 
 ### Highlights

@@ -20,6 +20,15 @@ fn js_str(value: &str) -> String {
 
 /// Render a hardened `user.js` locking all egress to the local S·H·A·D·E SOCKS5 gateway.
 pub fn render_user_js(gateway_port: u16, persona: &Persona) -> String {
+    render_user_js_with_hud(gateway_port, None, persona)
+}
+
+/// Render `user.js` with an optional narrow `no_proxies_on` bypass ONLY for `127.0.0.1:<hud_port>`.
+pub fn render_user_js_with_hud(gateway_port: u16, hud_port: Option<u16>, persona: &Persona) -> String {
+    let no_proxies_on = match hud_port {
+        Some(p) => format!("127.0.0.1:{p}"),
+        None => String::new(),
+    };
     let mut lines = vec![
         "// S·H·A·D·E ephemeral Ghost profile (auto-generated, zero-trace)".to_string(),
         // Local fail-closed SOCKS5 gateway (remote DNS, localhost hijack allowed for tests).
@@ -29,7 +38,7 @@ pub fn render_user_js(gateway_port: u16, persona: &Persona) -> String {
         "user_pref(\"network.proxy.socks_version\", 5);".to_string(),
         "user_pref(\"network.proxy.socks_remote_dns\", true);".to_string(),
         "user_pref(\"network.proxy.allow_hijacking_localhost\", true);".to_string(),
-        "user_pref(\"network.proxy.no_proxies_on\", \"\");".to_string(),
+        format!("user_pref(\"network.proxy.no_proxies_on\", {});", js_str(&no_proxies_on)),
         "user_pref(\"network.proxy.share_proxy_settings\", false);".to_string(),
         "user_pref(\"network.proxy.failover_direct\", false);".to_string(),
         // Disable HTTP/3 (QUIC/UDP bypass risk), IPv6, and browser-native TRR DoH.
