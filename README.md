@@ -58,10 +58,12 @@ shade gateway [--port <u16>] [--proxy <url>] [--direct-tunnel] [--interval <secs
 
 ## Releases & Versioning
 
-`Cargo.toml` (`[workspace.package].version`) is the single source of truth ([Semantic Versioning](https://semver.org/)).
+`Cargo.toml` (`[workspace.package].version`) is the single source of truth using strict **SemVer 2.0.0** (`MAJOR.MINOR.PATCH[-channel][+sha]`).
 
-- `main` / `master` pushes publish official `v<version>` releases (deleting matching `v<version>-*` pre-releases first).
-- `feat/**`, `fix/**`, `hotfix/**`, and `stage/**` pushes publish `v<version>-test` pre-releases.
+- `main` / `master` pushes publish official `vMAJOR.MINOR.PATCH` releases (deleting matching pre-releases first).
+- `stage/**` pushes publish release candidates (`vMAJOR.MINOR.PATCH-rc`).
+- `feat/**`, `fix/**`, and `hotfix/**` pushes publish test pre-releases (`vMAJOR.MINOR.PATCH-test`).
+- `scripts/version.py` validates strict SemVer 2.0.0 syntax, checks `CHANGELOG.md`, embeds `+SHA` build metadata in the binary, and blocks pre-release pushes if the official `vMAJOR.MINOR.PATCH` tag already exists.
 - `scripts/render_release_notes.py` renders `## 🚀 Highlights`, the platform Download table, `Rollback-Lock` metadata, and annotated git tags from [CHANGELOG.md](CHANGELOG.md).
 - `.github/workflows/build.yml` publishes Windows x64, Linux x64, macOS ARM64/Intel, Source archive, and `SHA256SUMS.txt`.
 

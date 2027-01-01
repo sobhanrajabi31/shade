@@ -64,10 +64,12 @@ shade gateway [--port <u16>] [--proxy <url>] [--direct-tunnel] [--interval <secs
 
 ## انتشار و نسخه‌گذاری
 
-نسخه اصلی فقط در `Cargo.toml` (`[workspace.package].version`) تعریف می‌شود.
+نسخه اصلی فقط در `Cargo.toml` (`[workspace.package].version`) بر اساس استاندارد **SemVer 2.0.0** (`MAJOR.MINOR.PATCH[-channel][+sha]`) تعریف می‌شود.
 
-- پوش روی `main`/`master` نسخه رسمی `v<version>` را منتشر می‌کند.
-- پوش روی برنچ‌های `feat/**`، `fix/**`، `hotfix/**` و `stage/**` نسخه پیش‌انتشار `v<version>-test` را می‌سازد.
+- پوش روی `main`/`master` نسخه رسمی `vMAJOR.MINOR.PATCH` را منتشر می‌کند.
+- پوش روی `stage/**` نسخه کاندید انتشار (`vMAJOR.MINOR.PATCH-rc`) را می‌سازد.
+- پوش روی `feat/**`، `fix/**` و `hotfix/**` نسخه پیش‌انتشار (`vMAJOR.MINOR.PATCH-test`) را می‌سازد.
+- اسکریپت `scripts/version.py` قالب SemVer 2.0.0، وجود بخش در `CHANGELOG.md`، متادیتای `+SHA` و قفل جلوگیری از پوش روی نسخه رسمی منتشرشده را خودکار بررسی می‌کند.
 - اسکریپت `scripts/render_release_notes.py` متن کاربرپسند Release (`Highlights` + جدول دانلود + `Rollback-Lock`) و توضیح تگ‌ها را از [CHANGELOG.md](CHANGELOG.md) تولید می‌کند.
 
 ## محدودیت‌های فعلی

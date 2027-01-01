@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use shade_core::{format_version, KillSwitchState, NetworkMode, SessionConfig};
+use shade_core::{format_version, format_version_channel, KillSwitchState, NetworkMode, SessionConfig};
 use shade_engine::{discover_engine, LaunchSpec, RunningEngine};
 use shade_ephemeral::{cleanup_stale_sessions, EphemeralProfile};
 use shade_geo::OnlineGeoClient;
@@ -285,10 +285,13 @@ fn parse_args(args: &[String]) -> Result<CliAction, String> {
 
 fn version_string() -> String {
     let base = env!("CARGO_PKG_VERSION");
+    let sha = option_env!("SHADE_GIT_SHA");
+    if let Some(ch) = option_env!("SHADE_CHANNEL") {
+        return format_version_channel(base, if ch.is_empty() { None } else { Some(ch) }, sha);
+    }
     let prerelease = option_env!("SHADE_PRERELEASE")
         .map(|v| v.eq_ignore_ascii_case("true"))
         .unwrap_or(false);
-    let sha = option_env!("SHADE_GIT_SHA");
     format_version(base, prerelease, sha)
 }
 

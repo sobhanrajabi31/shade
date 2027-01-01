@@ -1,5 +1,8 @@
 //! Core contracts for S·H·A·D·E (Stealth Hardened Anti-Detect Engine).
 
+pub mod semver;
+pub use semver::{PreId, SemVer};
+
 /// Egress routing mode used by the local fail-closed gateway proxy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NetworkMode {
@@ -20,7 +23,7 @@ impl Default for NetworkMode {
 pub enum KillSwitchState {
     /// Default startup state: all outbound traffic is blocked until checks pass.
     Armed,
-    /// Egress IP and offline GeoIP verified; gateway accepts engine traffic.
+    /// Egress IP and online GeoIP verified; gateway accepts engine traffic.
     Open,
     /// Tunnel drop or IP drift detected; active sockets dropped.
     Tripped { reason: String },
@@ -67,16 +70,23 @@ impl Default for SessionConfig {
     }
 }
 
-/// Format the display version string for official and test pre-release builds.
-pub fn format_version(base: &str, prerelease: bool, git_sha: Option<&str>) -> String {
+/// Format a SemVer 2.0.0 display string with optional pre-release channel and `+sha` metadata.
+pub fn format_version_channel(base: &str, channel: Option<&str>, git_sha: Option<&str>) -> String {
     let mut out = format!("v{base}");
-    if prerelease {
-        out.push_str("-test");
+    if let Some(ch) = channel.map(str::trim).filter(|s| !s.is_empty()) {
+        out.push('-');
+        out.push_str(ch);
     }
-    if let Some(sha) = git_sha.filter(|s| !s.is_empty()) {
-        out.push_str(&format!(" ({sha})"));
+    if let Some(sha) = git_sha.map(str::trim).filter(|s| !s.is_empty()) {
+        out.push('+');
+        out.push_str(sha);
     }
     out
+}
+
+/// Format the display version string for official and `-test` pre-release builds.
+pub fn format_version(base: &str, prerelease: bool, git_sha: Option<&str>) -> String {
+    format_version_channel(base, if prerelease { Some("test") } else { None }, git_sha)
 }
 
 #[cfg(test)]
@@ -94,9 +104,13 @@ mod tests {
 
     #[test]
     fn format_version_handles_official_and_prerelease() {
-        assert_eq!(format_version("0.1.0", false, None), "v0.1.0");
-        assert_eq!(format_version("0.1.0", false, Some("abc1234")), "v0.1.0 (abc1234)");
-        assert_eq!(format_version("0.1.0", true, Some("abc1234")), "v0.1.0-test (abc1234)");
-        assert_eq!(format_version("0.1.0", true, Some("")), "v0.1.0-test");
+        assert_eq!(format_version("0.2.0", false, None), "v0.2.0");
+        assert_eq!(format_version("0.2.0", false, Some("abc1234")), "v0.2.0+abc1234");
+        assert_eq!(format_version("0.2.0", true, Some("abc1234")), "v0.2.0-test+abc1234");
+        assert_eq!(format_version("0.2.0", true, Some("")), "v0.2.0-test");
+        assert_eq!(
+            format_version_channel("0.2.0", Some("rc"), Some("def5678")),
+            "v0.2.0-rc+def5678"
+        );
     }
 }
