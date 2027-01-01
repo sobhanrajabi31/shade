@@ -2,6 +2,9 @@
 
 pub mod chrome;
 pub mod prefs;
+pub mod startpage;
+
+pub use startpage::{path_to_file_url, StartPageInfo};
 
 use shade_identity::Persona;
 use std::fs::{self, OpenOptions};
@@ -12,6 +15,7 @@ const SESSION_PREFIX: &str = "shade-session-";
 const SENSITIVE_FILES: &[&str] = &[
     "user.js",
     "shade.config.json",
+    "shade-start.html",
     "chrome/userChrome.css",
     "chrome/userContent.css",
     "prefs.js",
@@ -113,6 +117,24 @@ impl EphemeralProfile {
         self.path.join("shade.config.json")
     }
 
+    /// Write the offline S·H·A·D·E Ghost start page inside the ephemeral profile.
+    pub fn write_start_page(&self, info: &StartPageInfo) -> std::io::Result<PathBuf> {
+        let html = startpage::render_start_page_html(info);
+        let dest = self.path.join("shade-start.html");
+        fs::write(&dest, html)?;
+        Ok(dest)
+    }
+
+    /// Return the `file:///` URL of the ephemeral start page when present.
+    pub fn start_page_url(&self) -> Option<String> {
+        let dest = self.path.join("shade-start.html");
+        if dest.is_file() {
+            Some(path_to_file_url(&dest))
+        } else {
+            None
+        }
+    }
+
     /// Zero-overwrite sensitive files and delete the entire ephemeral profile directory.
     pub fn burn(&mut self) -> std::io::Result<()> {
         if self.burned {
@@ -184,6 +206,42 @@ mod tests {
         assert!(css.contains("#reader-mode-button"));
         assert!(css.contains("#context-take-screenshot"));
         assert!(css.contains("#appMenu-fxa-status2"));
+        let content_css = chrome::render_user_content_css();
+        assert!(content_css.contains("#category-sync"));
+        assert!(content_css.contains("#connectionGroup"));
+    }
+
+    #[test]
+    fn path_to_file_url_encodes_windows_spaces() {
+        let url = path_to_file_url(Path::new(r"C:\Users\Sobhan Rajabi\Temp\shade-start.html"));
+        assert_eq!(
+            url,
+            "file:///C:/Users/Sobhan%20Rajabi/Temp/shade-start.html"
+        );
+    }
+
+    #[test]
+    fn start_page_escapes_html_and_burns_cleanly() {
+        let p = sample_persona(WebRtcMode::Off);
+        let mut prof = EphemeralProfile::create(19083, &p).unwrap();
+        let info = StartPageInfo {
+            egress_ip: "185.10.20.30".to_string(),
+            location: "DE / <script>alert(1)</script>".to_string(),
+            timezone: "Europe/Berlin".to_string(),
+            locale: "de-DE".to_string(),
+            ks_policy: "StrictIp · Soft-Freeze".to_string(),
+            webrtc_label: "Disabled".to_string(),
+            gateway_port: 19083,
+            session_id: p.session_id.clone(),
+            version: "v0.2.0-test".to_string(),
+        };
+        let sp = prof.write_start_page(&info).unwrap();
+        let html = fs::read_to_string(&sp).unwrap();
+        assert!(!html.contains("<script>alert(1)</script>"));
+        assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(prof.start_page_url().is_some());
+        prof.burn().unwrap();
+        assert!(!sp.exists());
     }
 
     #[test]

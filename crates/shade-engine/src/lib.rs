@@ -339,7 +339,14 @@ impl RunningEngine {
             }
         }
 
-        cmd.arg(normalize_start_url(spec.start_url));
+        let launch_target = if spec.start_url.map(|u| !u.trim().is_empty()).unwrap_or(false) {
+            normalize_start_url(spec.start_url)
+        } else {
+            spec.profile
+                .start_page_url()
+                .unwrap_or_else(|| "about:blank".to_string())
+        };
+        cmd.arg(launch_target);
 
         let child = cmd.spawn()?;
         #[cfg(target_os = "windows")]

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use shade_core::{format_version, format_version_channel, KillSwitchState, NetworkMode, SessionConfig};
 use shade_engine::{discover_engine, LaunchSpec, RunningEngine};
-use shade_ephemeral::{cleanup_stale_sessions, EphemeralProfile};
+use shade_ephemeral::{cleanup_stale_sessions, EphemeralProfile, StartPageInfo};
 use shade_geo::OnlineGeoClient;
 use shade_identity::{generate_session_seed, synthesize_persona, OsFamily, WebRtcMode};
 use shade_net::{
@@ -484,13 +484,32 @@ fn run_launch(
         }
     };
     ui::print_ok("session:", &persona.session_id);
-    ui::print_ok(
-        "webrtc:",
-        match webrtc {
-            WebRtcMode::Off => "off (disabled)",
-            WebRtcMode::ProxyOnly => "proxy-only (no host candidates)",
+    let webrtc_label = match webrtc {
+        WebRtcMode::Off => "off (disabled)",
+        WebRtcMode::ProxyOnly => "proxy-only (no host candidates)",
+    };
+    ui::print_ok("webrtc:", webrtc_label);
+
+    let start_info = StartPageInfo {
+        egress_ip: baseline.ipv4.to_string(),
+        location: if geo.city.is_empty() {
+            geo.country_code.clone()
+        } else {
+            format!("{} / {}", geo.country_code, geo.city)
         },
-    );
+        timezone: geo.timezone.clone(),
+        locale: geo.locale.clone(),
+        ks_policy: format!(
+            "{} · {}",
+            recovery_policy.display_label(),
+            if kill_on_trip { "Hard-Kill" } else { "Soft-Freeze" }
+        ),
+        webrtc_label: webrtc_label.to_string(),
+        gateway_port: gw.local_addr().port(),
+        session_id: persona.session_id.clone(),
+        version: version_string(),
+    };
+    let _ = profile.write_start_page(&start_info);
 
     let mut running = match RunningEngine::spawn(LaunchSpec {
         engine: &engine,
@@ -750,8 +769,6 @@ fn run_interactive() {
             "" | "0" | "q" | "exit" => break,
             "1" => {
                 ui::enter_screen(&ver, "Launch Ghost Browser (Zero-Trace)");
-                let url_in = ui::prompt("Start URL (blank = about:blank): ").unwrap_or_default();
-                let url = if url_in.is_empty() { None } else { Some(url_in) };
                 let mode_in = ui::prompt("Kill-Switch recovery [1=Strict IP (default), 2=Country Blocklist]: ")
                     .unwrap_or_default();
                 let recovery_policy = if mode_in == "2" {
@@ -761,7 +778,7 @@ fn run_interactive() {
                 } else {
                     RecoveryPolicy::StrictIp
                 };
-                let _ = run_launch(url, None, false, None, WebRtcMode::Off, false, 30, recovery_policy, false);
+                let _ = run_launch(None, None, false, None, WebRtcMode::Off, false, 30, recovery_policy, false);
                 ui::pause_for_enter();
                 redraw = true;
             }
