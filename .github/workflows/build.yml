@@ -35,40 +35,29 @@ jobs:
       version: ${{ steps.read.outputs.version }}
       tag: ${{ steps.read.outputs.tag }}
       prerelease: ${{ steps.read.outputs.prerelease }}
+      channel: ${{ steps.read.outputs.channel }}
       title: ${{ steps.read.outputs.title }}
+      short_sha: ${{ steps.read.outputs.short_sha }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
-      - name: Extract and verify version
+      - name: Validate SemVer 2.0.0 and resolve release channel
         id: read
         shell: bash
         run: |
           set -euo pipefail
-
-          VERSION=$(grep -E '^version\s*=\s*"' Cargo.toml | head -n1 | sed -E 's/^version\s*=\s*"([^"]+)".*/\1/')
-          if [ -z "$VERSION" ]; then
-            echo "Failed to read version from Cargo.toml" >&2
-            exit 1
+          EXTRA_ARGS=()
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            EXTRA_ARGS+=(--official)
           fi
-
-          BRANCH="${GITHUB_REF_NAME}"
-          if [[ "$BRANCH" == "main" || "$BRANCH" == "master" || "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-            TAG="v${VERSION}"
-            PRERELEASE="false"
-            TITLE="S·H·A·D·E v${VERSION}"
-          else
-            TAG="v${VERSION}-test"
-            PRERELEASE="true"
-            TITLE="S·H·A·D·E v${VERSION} (Test Pre-Release — ${BRANCH})"
-          fi
-
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
-          echo "title=${TITLE}" >> "$GITHUB_OUTPUT"
-          echo "Detected Branch=${BRANCH} Version=${VERSION} Tag=${TAG} PreRelease=${PRERELEASE}"
+          python3 scripts/version.py check \
+            --branch "${GITHUB_REF_NAME}" \
+            --github-output "$GITHUB_OUTPUT" \
+            "${EXTRA_ARGS[@]}"
 
   build:
     name: ${{ matrix.name }}
@@ -80,6 +69,8 @@ jobs:
 
     env:
       SHADE_PRERELEASE: ${{ needs.version.outputs.prerelease }}
+      SHADE_CHANNEL: ${{ needs.version.outputs.channel }}
+      SHADE_GIT_SHA: ${{ needs.version.outputs.short_sha }}
 
     strategy:
       fail-fast: false
@@ -216,6 +207,8 @@ jobs:
 
     env:
       SHADE_PRERELEASE: ${{ needs.version.outputs.prerelease }}
+      SHADE_CHANNEL: ${{ needs.version.outputs.channel }}
+      SHADE_GIT_SHA: ${{ needs.version.outputs.short_sha }}
 
     strategy:
       fail-fast: false
@@ -642,4 +635,18 @@ jobs:
                 [ -z "$RUN_ID" ] && continue
                 echo "Deleting old run $RUN_ID (and its artifacts)..."
                 gh api -X DELETE "repos/${{ github.repository }}/actions/runs/${RUN_ID}" || true
+              done
+          echo "Deleting any leftover runs/logs from removed engine-build.yml..."
+          gh api --paginate "repos/${{ github.repository }}/actions/runs?per_page=100" \
+            --jq '.workflow_runs[] | select(.path == ".github/workflows/engine-build.yml" or .name == "Build S·H·A·D·E Engine") | .id' \
+            | while read -r RUN_ID; do
+                [ -z "$RUN_ID" ] && continue
+                echo "Deleting engine-build run $RUN_ID..."
+                gh api -X DELETE "repos/${{ github.repository }}/actions/runs/${RUN_ID}" || true
+              done
+          gh release list --limit 50 --json tagName --jq '.[] | select(.tagName | startswith("engine-esr-")) | .tagName' \
+            | while read -r ENG_TAG; do
+                [ -z "$ENG_TAG" ] && continue
+                echo "Deleting engine release $ENG_TAG..."
+                gh release delete "$ENG_TAG" --cleanup-tag --yes || true
               done

@@ -2,6 +2,28 @@
 
 All notable changes to S·H·A·D·E follow [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-30
+
+### Highlights
+
+- **Ghost Browser Launch (`shade launch`):** Launches Camoufox or Firefox inside a fresh zero-trace profile matched automatically to your VPN IP, timezone, language, and location.
+- **Zero-Trace Profile Burn:** Stores session state in RAM (`/dev/shm` on Linux when available) or temp space, wipes sensitive files on exit, and cleans up leftover sessions on startup.
+- **Minimal Dark Ghost UI & Native FPP:** Hides the Firefox Welcome/Terms modal, strips AI/ML, cloud pings, DRM, and unused hardware APIs at runtime without modifying `core/`, applies a minimal dark `S·H·A·D·E · GHOST` chrome, and enables Gecko C++ Fingerprinting Protection while keeping your IP-matched timezone.
+- **Strict SemVer 2.0.0 Versioning:** Validates versions, release channels (`-test`, `-rc`), `+SHA` build metadata, and blocks pre-release pushes onto already-released official tags.
+- **Soft-Freeze Kill-Switch & Recovery Modes:** Freezes traffic without closing your browser tabs when the VPN drops, then auto-resumes when the same IP returns (`StrictIp`) or any non-blocked country connects (`--block-countries IR`). Use `--kill-on-trip` for immediate browser termination.
+- **Event-Driven Hybrid Watchdog:** Reacts instantly to Windows System Proxy changes and gateway upstream errors with calm 30s multi-endpoint background checks (no 5s ping spam).
+- **Anti-Leak Browser Defaults:** Locks browser traffic to the local SOCKS5 gateway while disabling WebRTC (or proxy-only), HTTP/3, IPv6, OS location, telemetry, and disk cache.
+
+### Technical Changes
+
+- **Identity synthesizer (`crates/shade-identity/`):** Add `std`-only `Persona` generator (`OsFamily`, `WebRtcMode::{Off, ProxyOnly}`, `ScreenGeometry`, `generate_session_seed`, `synthesize_persona`) with ±0.008° city-radius jitter, Gecko-native traits only (no `deviceMemory`), and chunked `CAMOU_CONFIG_*` serialization (`1800` chars Windows / `16000` Unix).
+- **Ephemeral profile manager (`crates/shade-ephemeral/`):** Add `prefs::render_user_js` (SOCKS5 remote DNS, `allow_hijacking_localhost = true`, HTTP/3 off, IPv6 off, TRR mode 5, WebRTC off/proxy-only, OS geo/BSSID off, hardware FP APIs off, zero-trace storage, locale prefs, `toolkit.legacyUserProfileCustomizations.stylesheets = true`), `ephemeral_root()` (`/dev/shm` on Linux), `cleanup_stale_sessions()`, and `EphemeralProfile::{create, burn}` with zero-overwrite and `Drop` cleanup.
+- **Engine launcher (`crates/shade-engine/`):** Add `discover_engine` (`--engine` -> `SHADE_ENGINE_PATH` -> `<exe_dir>/engine/` -> Camoufox cache -> system Firefox) and `RunningEngine::{spawn, try_exited, terminate}` injecting `TZ`, `MOZ_CRASHREPORTER_DISABLE=1`, `SHADE_SESSION_ID`, and `CAMOU_CONFIG_*` chunks with reap-on-`Drop`.
+- **CLI integration (`crates/shade-cli/`):** Add `cleanup_stale_sessions()` on startup, `shade launch [--url] [--proxy] [--direct-tunnel] [--engine] [--webrtc off|proxy] [--allow-ipv6-leak]`, live `Browser Engine` posture indicator, and interactive menu `[1] Launch Ghost Browser`.
+- **Engine discovery & URL normalization (`crates/shade-engine/src/lib.rs`):** Add `EngineKind::ShadeEngine` (highest priority) alongside `Camoufox`/`Firefox`, adjacent/nested/parent/`PATH` and portable `core/firefox.exe` / `firefox/firefox*` discovery, `SHADE_CONFIG_PATH` injection, Windows `-wait-for-browser` + Win32 Job Object process-tree tracking/termination, and bare-domain URL normalization (`google.com` -> `https://google.com`).
+- **Ghost UI & runtime engine stripping (`crates/shade-ephemeral/src/{startpage,prefs,chrome,lib}.rs`, `crates/shade-engine/src/lib.rs`, `crates/shade-cli/src/main.rs`):** Add offline `shade-start.html` session dashboard (HTML-escaped, percent-encoded `file:///`, zero-wiped on `burn()`), remove the interactive `Start URL:` prompt (CLI `--url` kept), strip `about:preferences` categories/sections (`#category-sync`, `#connectionGroup`, telemetry, updates, passwords, history), hide remaining toolbar/menu bloat, and enable Gecko C++ FPP (`+AllTargets,-JSDateTimeUTC,-CSSPrefersColorScheme`).
+- **Strict SemVer 2.0.0 (`crates/shade-core/src/{semver,lib}.rs`, `scripts/version.py`, `.github/workflows/build.yml`):** Add `std`-only `SemVer` parser/comparator (§11 precedence), `format_version_channel` with `+sha` build metadata, CI channel resolution (`main` stable, `stage/*` `-rc`, feature/fix `-test`), and official-tag guard.
+
 ## [0.1.1] - 2026-12-30
 
 ### Highlights

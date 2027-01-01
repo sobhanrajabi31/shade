@@ -21,7 +21,7 @@ pub use sysproxy::{
     ResolvedNetwork,
 };
 pub use upstream::{connect_target, SocksTarget};
-pub use watchdog::{VpnWatchdog, WatchdogConfig, WatchdogHandle};
+pub use watchdog::{RecoveryPolicy, VpnWatchdog, WatchdogConfig, WatchdogHandle, WatchdogTrigger};
 
 #[cfg(test)]
 mod tests {
@@ -150,6 +150,7 @@ mod tests {
                 resolver: Arc::new(SystemResolver),
                 auth: None,
                 connect_timeout: Duration::from_secs(2),
+                on_upstream_error: None,
             },
             ks,
         )
@@ -173,6 +174,7 @@ mod tests {
                 resolver: Arc::new(SystemResolver),
                 auth: None,
                 connect_timeout: Duration::from_secs(2),
+                on_upstream_error: None,
             },
             ks.clone(),
         )
@@ -232,6 +234,7 @@ mod tests {
                     password: "secret".to_string(),
                 }),
                 connect_timeout: Duration::from_secs(2),
+                on_upstream_error: None,
             },
             ks,
         )
@@ -276,8 +279,11 @@ mod tests {
             ks.clone(),
             WatchdogConfig {
                 interval: Duration::from_millis(25),
+                recovery_interval: Duration::from_millis(25),
                 max_consecutive_failures: 2,
                 fail_on_ipv6_leak: true,
+                recovery_policy: RecoveryPolicy::StrictIp,
+                watch_system_proxy: None,
             },
         )
         .unwrap();
@@ -287,6 +293,133 @@ mod tests {
         thread::sleep(Duration::from_millis(120));
         assert!(!ks.is_open());
         assert!(matches!(ks.state(), KillSwitchState::Tripped { .. }));
+        handle.stop();
+    }
+
+    struct StickyProbe {
+        current_ip: Mutex<Ipv4Addr>,
+    }
+
+    impl EgressProbe for StickyProbe {
+        fn probe_ipv4(&self) -> Result<Ipv4Addr, NetError> {
+            Ok(*self.current_ip.lock().unwrap())
+        }
+        fn probe_ipv6(&self, _ipv4: Ipv4Addr) -> Result<Ipv6Status, NetError> {
+            Ok(Ipv6Status::None)
+        }
+    }
+
+    #[test]
+    fn watchdog_soft_freezes_and_auto_recovers_on_strict_ip() {
+        let base_ip = Ipv4Addr::new(185, 10, 20, 30);
+        let probe = Arc::new(StickyProbe {
+            current_ip: Mutex::new(base_ip),
+        });
+        let ks = KillSwitch::new_armed();
+        let (_baseline, handle) = VpnWatchdog::start(
+            probe.clone(),
+            ks.clone(),
+            WatchdogConfig {
+                interval: Duration::from_secs(60),
+                recovery_interval: Duration::from_secs(60),
+                max_consecutive_failures: 2,
+                fail_on_ipv6_leak: true,
+                recovery_policy: RecoveryPolicy::StrictIp,
+                watch_system_proxy: None,
+            },
+        )
+        .unwrap();
+        assert!(ks.is_open());
+
+        *probe.current_ip.lock().unwrap() = Ipv4Addr::new(203, 0, 113, 99);
+        handle.trigger().notify_upstream_failure();
+        thread::sleep(Duration::from_millis(60));
+        assert!(!ks.is_open(), "StrictIp must freeze when IP drifts");
+
+        *probe.current_ip.lock().unwrap() = base_ip;
+        handle.trigger().notify_upstream_failure();
+        thread::sleep(Duration::from_millis(60));
+        assert!(ks.is_open(), "StrictIp must reopen when baseline IP returns");
+        handle.stop();
+    }
+
+    struct StickyCountryProbe {
+        current: Mutex<(Ipv4Addr, &'static str)>,
+    }
+
+    impl EgressProbe for StickyCountryProbe {
+        fn probe_ipv4(&self) -> Result<Ipv4Addr, NetError> {
+            Ok(self.current.lock().unwrap().0)
+        }
+        fn probe_ipv6(&self, _ipv4: Ipv4Addr) -> Result<Ipv6Status, NetError> {
+            Ok(Ipv6Status::None)
+        }
+        fn lookup_country(&self, _ipv4: Ipv4Addr) -> Result<String, NetError> {
+            Ok(self.current.lock().unwrap().1.to_string())
+        }
+    }
+
+    #[test]
+    fn watchdog_blocklist_blocks_blacklisted_country_and_allows_safe_country() {
+        let probe = Arc::new(StickyCountryProbe {
+            current: Mutex::new((Ipv4Addr::new(185, 10, 20, 30), "DE")),
+        });
+        let ks = KillSwitch::new_armed();
+        let (_baseline, handle) = VpnWatchdog::start(
+            probe.clone(),
+            ks.clone(),
+            WatchdogConfig {
+                interval: Duration::from_secs(60),
+                recovery_interval: Duration::from_secs(60),
+                max_consecutive_failures: 2,
+                fail_on_ipv6_leak: true,
+                recovery_policy: RecoveryPolicy::from_blocklist(vec!["ir".to_string()]),
+                watch_system_proxy: None,
+            },
+        )
+        .unwrap();
+        assert!(ks.is_open());
+
+        *probe.current.lock().unwrap() = (Ipv4Addr::new(5, 10, 20, 30), "IR");
+        handle.trigger().notify_upstream_failure();
+        thread::sleep(Duration::from_millis(60));
+        assert!(!ks.is_open(), "Blocklist must freeze on IR");
+
+        *probe.current.lock().unwrap() = (Ipv4Addr::new(195, 10, 20, 30), "NL");
+        handle.trigger().notify_upstream_failure();
+        thread::sleep(Duration::from_millis(60));
+        assert!(ks.is_open(), "Blocklist must reopen on safe country NL");
+        assert_eq!(handle.current_country().as_deref(), Some("NL"));
+        handle.stop();
+    }
+
+    #[test]
+    fn watchdog_trigger_wakes_immediately_on_upstream_signal() {
+        let probe = Arc::new(MockProbe {
+            results: Mutex::new(VecDeque::from([
+                Ok(Ipv4Addr::new(185, 10, 20, 30)),
+                Ok(Ipv4Addr::new(203, 0, 113, 99)),
+            ])),
+            v6: Ipv6Status::None,
+        });
+        let ks = KillSwitch::new_armed();
+        let (_baseline, handle) = VpnWatchdog::start(
+            probe,
+            ks.clone(),
+            WatchdogConfig {
+                interval: Duration::from_secs(60),
+                recovery_interval: Duration::from_secs(60),
+                max_consecutive_failures: 2,
+                fail_on_ipv6_leak: true,
+                recovery_policy: RecoveryPolicy::StrictIp,
+                watch_system_proxy: None,
+            },
+        )
+        .unwrap();
+        assert!(ks.is_open());
+        handle.trigger().notify_upstream_failure();
+        thread::sleep(Duration::from_millis(80));
+        assert!(!ks.is_open(), "trigger must wake watchdog immediately");
         handle.stop();
     }
 
@@ -311,6 +444,7 @@ mod tests {
                 resolver: Arc::new(MockRebindResolver),
                 auth: None,
                 connect_timeout: Duration::from_secs(2),
+                on_upstream_error: None,
             },
             ks,
         )

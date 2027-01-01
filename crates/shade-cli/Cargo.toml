@@ -13,3 +13,6 @@ path = "src/main.rs"
 shade-core = { path = "../shade-core" }
 shade-geo = { path = "../shade-geo" }
 shade-net = { path = "../shade-net" }
+shade-identity = { path = "../shade-identity" }
+shade-ephemeral = { path = "../shade-ephemeral" }
+shade-engine = { path = "../shade-engine" }

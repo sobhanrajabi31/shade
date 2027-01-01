@@ -4,12 +4,12 @@
 
 **Stealth Hardened Anti-Detect Engine**
 
-Zero-trace, fail-closed, IP-matched privacy browser built with Rust and stripped Gecko.
+Zero-trace, fail-closed, IP-matched privacy browser built with Rust and runtime-hardened Gecko.
 
 **English** · [فارسی](README.fa.md)
 
 ![Rust](https://img.shields.io/badge/Rust-2021-orange?style=flat-square)
-![Gecko](https://img.shields.io/badge/Engine-Gecko%20%2F%20Firefox%20ESR-2563EB?style=flat-square)
+![Gecko](https://img.shields.io/badge/Engine-Firefox%20ESR%20%2F%20Gecko-2563EB?style=flat-square)
 ![Zero-Trace](https://img.shields.io/badge/Mode-Zero--Trace-10B981?style=flat-square)
 ![License](https://img.shields.io/badge/License-MPL--2.0-475569?style=flat-square)
 
@@ -17,15 +17,16 @@ Zero-trace, fail-closed, IP-matched privacy browser built with Rust and stripped
 
 ## Overview
 
-Browsers leak hardware, locale, timezone, DNS, and WebRTC signals that link sessions even behind a VPN. S·H·A·D·E forces all traffic through a fail-closed Rust gateway proxy, aligns identity to the active egress IP using offline GeoIP, and isolates each session in a disposable profile that leaves no disk trace on exit.
+Browsers leak hardware, locale, timezone, DNS, and WebRTC signals that link sessions even behind a VPN. S·H·A·D·E forces all traffic through a fail-closed Rust gateway proxy, aligns identity to the active egress IP using RAM-only online GeoIP, and isolates each session in a disposable profile that leaves no disk trace on exit.
 
 ## Key Features
 
-- **Fail-closed local SOCKS5 gateway:** Blocks traffic while `Armed` or `Tripped`, rejects `BIND`/`UDP ASSOCIATE` (`0x07`), and severs live TCP sockets immediately on VPN drop or IP drift.
+- **Fail-closed SOCKS5 gateway & Soft-Freeze Kill-Switch:** Blocks traffic while `Armed` or `Tripped`, rejects `BIND`/`UDP ASSOCIATE` (`0x07`), replies `REP=0x02` while frozen, and recovers automatically under `StrictIp` or `--block-countries` policy (optional `--kill-on-trip`).
+- **Event-driven VPN & proxy monitoring:** Detects OS System Proxy or TUN mode automatically, reacts instantly to Windows `NotifyRouteChange` / `RegNotifyChangeKeyValue` events and gateway errors, and runs calm 30s multi-endpoint checks.
 - **Encrypted tunnel DNS (zero OS DNS, zero ECS):** Built-in RFC 8484 DoH resolver using IP-literal endpoints (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`) with `ARCOUNT = 0` and RAM-only TTL cache (`30–300s`).
-- **Anti-leak destination policy:** Blocks loopback, RFC1918, CGNAT, link-local, multicast, IPv6 dual-stack, and DNS-rebinding addresses (`REP=0x02`).
+- **Smart IPv6 & anti-leak policy:** Distinguishes tunneled dual-stack IPv6 from real country-mismatch leaks, while blocking loopback, RFC1918, CGNAT, link-local, multicast, IPv6 inside the gateway, and DNS rebinding (`REP=0x02`).
 - **Online RAM-only GeoIP & ASN lookup:** Queries `api.ip.sb` (with `ipwho.is` fallback) in memory for country, city, timezone, locale, and ASN/organization — zero `.mmdb` files written to disk.
-- **Interactive tactical console:** 3D TrueColor banner, dedicated full-screen views, automatic terminal launch on Linux desktop double-click, and aligned status output.
+- **Zero-trace Ghost Browser (`shade launch`):** Launches portable Firefox ESR inside a wiped ephemeral profile with dark minimal Ghost UI, Gecko C++ Fingerprinting Protection (`FPP`), and runtime stripping of unnecessary Mozilla/cloud features.
 
 ## Architecture & Roadmap
 
@@ -43,21 +44,26 @@ Download the latest archive for your platform from [Releases](https://github.com
 | macOS ARM64 | `SHADE-macOS-ARM64.zip` | Extract `SHADE.app` (ad-hoc signed, not notarized) |
 | macOS Intel | `SHADE-macOS-Intel.zip` | Extract `SHADE.app` (ad-hoc signed, not notarized) |
 
+For Ghost Browser mode (`shade launch`), extract official portable Firefox ESR into `engine/` (e.g., `engine/core/firefox.exe`) next to `shade`, or install Firefox normally. S·H·A·D·E never modifies the `core/` folder on disk.
+
 CLI commands:
 
 ```bash
+shade launch [--url <url>] [--block-countries <CSV>] [--kill-on-trip] [--webrtc off|proxy] [--proxy <url>] [--direct-tunnel] [--engine <path>]
 shade status
-shade probe [--proxy <url>]
-shade lookup <ip> [--proxy <url>]
-shade gateway [--port <u16>] [--proxy <url>] [--interval <secs>] [--doh-url <https://...>] [--system-dns] [--allow-ipv6-leak]
+shade probe [--proxy <url>] [--direct-tunnel]
+shade lookup <ip> [--proxy <url>] [--direct-tunnel]
+shade gateway [--port <u16>] [--proxy <url>] [--direct-tunnel] [--interval <secs>] [--block-countries <CSV>] [--doh-url <https://...>] [--system-dns] [--allow-ipv6-leak]
 ```
 
 ## Releases & Versioning
 
-`Cargo.toml` (`[workspace.package].version`) is the single source of truth ([Semantic Versioning](https://semver.org/)).
+`Cargo.toml` (`[workspace.package].version`) is the single source of truth using strict **SemVer 2.0.0** (`MAJOR.MINOR.PATCH[-channel][+sha]`).
 
-- `main` / `master` pushes publish official `v<version>` releases (deleting matching `v<version>-*` pre-releases first).
-- `feat/**`, `fix/**`, `hotfix/**`, and `stage/**` pushes publish `v<version>-test` pre-releases.
+- `main` / `master` pushes publish official `vMAJOR.MINOR.PATCH` releases (deleting matching pre-releases first).
+- `stage/**` pushes publish release candidates (`vMAJOR.MINOR.PATCH-rc`).
+- `feat/**`, `fix/**`, and `hotfix/**` pushes publish test pre-releases (`vMAJOR.MINOR.PATCH-test`).
+- `scripts/version.py` validates strict SemVer 2.0.0 syntax, checks `CHANGELOG.md`, embeds `+SHA` build metadata in the binary, and blocks pre-release pushes if the official `vMAJOR.MINOR.PATCH` tag already exists.
 - `scripts/render_release_notes.py` renders `## 🚀 Highlights`, the platform Download table, `Rollback-Lock` metadata, and annotated git tags from [CHANGELOG.md](CHANGELOG.md).
 - `.github/workflows/build.yml` publishes Windows x64, Linux x64, macOS ARM64/Intel, Source archive, and `SHA256SUMS.txt`.
 
@@ -73,7 +79,7 @@ cargo build --release --workspace
 
 ## Limitations
 
-- Current releases (`v0.1.x`) ship the Rust network core and interactive console only; the Gecko/Camoufox browser window launches in Phase 2 (`v0.2.0`).
+- `v0.2.0-test` runs the Ghost Browser MVP on top of unmodified portable Firefox ESR / Gecko (`user.js` + `userChrome.css` + native C++ FPP); custom C++ engine patches remain planned for Phase 6.
 - macOS bundles are ad-hoc signed and not notarized.
 - A client browser cannot change the ASN/datacenter reputation of an upstream VPN server IP.
 
