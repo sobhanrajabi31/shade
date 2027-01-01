@@ -167,13 +167,14 @@ pub fn extract_update_binaries(archive_path: &Path, dest_dir: &Path) -> Result<V
             if path.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir)) {
                 continue;
             }
-            let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
+            let Some(fname) = path.file_name().and_then(|n| n.to_str()).map(|s| s.to_string()) else {
                 continue;
             };
-            if !is_allowed_binary(fname) {
+            drop(path);
+            if !is_allowed_binary(&fname) {
                 continue;
             }
-            let out_path = dest_dir.join(fname);
+            let out_path = dest_dir.join(&fname);
             entry
                 .unpack(&out_path)
                 .map_err(|err| format!("unpack {fname} failed: {err}"))?;

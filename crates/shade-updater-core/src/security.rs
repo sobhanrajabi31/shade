@@ -117,7 +117,7 @@ pub fn fetch_bytes_capped(
         }
         let resp = match req.call() {
             Ok(r) => r,
-            Err(ureq::Error::Status(code, r)) => r,
+            Err(ureq::Error::Status(_code, r)) => r,
             Err(err) => return Err(format!("HTTPS request failed: {err}")),
         };
         let status = resp.status();

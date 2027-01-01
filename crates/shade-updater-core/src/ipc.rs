@@ -36,6 +36,7 @@ pub fn generate_exit_token() -> String {
 pub fn default_ipc_endpoint(data_dir: &Path) -> String {
     #[cfg(target_os = "windows")]
     {
+        let _ = data_dir;
         let user = std::env::var("USERNAME").unwrap_or_else(|_| "user".to_string());
         let mut hash = 0xcbf2_9ce4_8422_2325u64;
         for b in user.bytes() {
