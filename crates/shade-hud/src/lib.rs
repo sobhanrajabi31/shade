@@ -135,6 +135,7 @@ impl HudServer {
                 let Ok(stream) = incoming else {
                     continue;
                 };
+                let _ = stream.set_nodelay(true);
                 let _ = handle_conn(stream, port, &token_bg, &info_bg, &ks, &action_bg);
             }
         });
@@ -518,7 +519,8 @@ async function poll() {{
   }} catch (_) {{}}
 }}
 poll();
-setInterval(poll, 1500);
+setInterval(() => {{ if (!document.hidden) poll(); }}, 1500);
+document.addEventListener('visibilitychange', () => {{ if (!document.hidden) poll(); }});
 </script>
 </body>
 </html>

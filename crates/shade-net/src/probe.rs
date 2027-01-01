@@ -32,11 +32,12 @@ pub enum Ipv6Status {
     Leaked { ip: Ipv6Addr, reason: String },
 }
 
-/// Snapshot of observed egress addresses.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Snapshot of observed egress addresses and cached GeoIP profile.
+#[derive(Debug, Clone, PartialEq)]
 pub struct EgressSnapshot {
     pub ipv4: Ipv4Addr,
     pub ipv6_status: Ipv6Status,
+    pub geo: Option<GeoProfile>,
 }
 
 /// Compare IPv4 and IPv6 GeoIP profiles to distinguish dual-stack VPN from a real leak.
@@ -65,12 +66,16 @@ pub trait EgressProbe: Send + Sync {
     fn lookup_country(&self, _ipv4: Ipv4Addr) -> Result<String, NetError> {
         Err(NetError::Probe("country lookup unavailable".to_string()))
     }
+    fn cached_geo(&self, _ipv4: Ipv4Addr) -> Option<GeoProfile> {
+        None
+    }
 }
 
 /// Production HTTPS egress probe with strict timeouts, zero redirects, and region checks.
 pub struct HttpsEgressProbe {
     agent: ureq::Agent,
     geo: OnlineGeoClient,
+    last_geo: std::sync::Mutex<Option<(Ipv4Addr, GeoProfile)>>,
 }
 
 impl HttpsEgressProbe {
@@ -95,6 +100,7 @@ impl HttpsEgressProbe {
         Ok(Self {
             agent: builder.build(),
             geo,
+            last_geo: std::sync::Mutex::new(None),
         })
     }
 
@@ -146,7 +152,12 @@ impl EgressProbe for HttpsEgressProbe {
         };
 
         let v4_geo = match self.geo.lookup_ip(IpAddr::V4(ipv4)) {
-            Ok(g) => g,
+            Ok(g) => {
+                if let Ok(mut cached) = self.last_geo.lock() {
+                    *cached = Some((ipv4, g.clone()));
+                }
+                g
+            }
             Err(_) => {
                 return Ok(Ipv6Status::Leaked {
                     ip: v6,
@@ -167,11 +178,26 @@ impl EgressProbe for HttpsEgressProbe {
         Ok(classify_ipv6(&v4_geo, v6, &v6_geo))
     }
 
+    fn cached_geo(&self, ipv4: Ipv4Addr) -> Option<GeoProfile> {
+        self.last_geo
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().filter(|(ip, _)| *ip == ipv4).map(|(_, p)| p.clone()))
+    }
+
     fn lookup_country(&self, ipv4: Ipv4Addr) -> Result<String, NetError> {
-        self.geo
+        if let Some(g) = self.cached_geo(ipv4) {
+            return Ok(g.country_code.to_ascii_uppercase());
+        }
+        let g = self
+            .geo
             .lookup_ip(IpAddr::V4(ipv4))
-            .map(|g| g.country_code.to_ascii_uppercase())
-            .map_err(|err| NetError::Probe(format!("country lookup failed: {err}")))
+            .map_err(|err| NetError::Probe(format!("country lookup failed: {err}")))?;
+        let cc = g.country_code.to_ascii_uppercase();
+        if let Ok(mut cached) = self.last_geo.lock() {
+            *cached = Some((ipv4, g));
+        }
+        Ok(cc)
     }
 }
 

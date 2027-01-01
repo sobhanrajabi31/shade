@@ -166,7 +166,11 @@ impl VpnWatchdog {
             RecoveryPolicy::StrictIp => None,
         };
 
-        let baseline = EgressSnapshot { ipv4, ipv6_status };
+        let baseline = EgressSnapshot {
+            ipv4,
+            ipv6_status,
+            geo: probe.cached_geo(ipv4),
+        };
         kill_switch.open();
 
         let signal = Arc::new((

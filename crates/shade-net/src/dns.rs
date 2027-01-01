@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::io::Read;
 use std::net::{Ipv4Addr, ToSocketAddrs};
-use std::sync::Mutex;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use shade_core::NetworkMode;
@@ -22,11 +22,16 @@ const DEFAULT_DOH_ENDPOINTS: &[&str] = &[
 const MAX_DNS_RESPONSE_BYTES: u64 = 4096;
 const MIN_CACHE_TTL_SECS: u64 = 30;
 const MAX_CACHE_TTL_SECS: u64 = 300;
+const MAX_CACHE_ENTRIES: usize = 1024;
 const MAX_COMPRESSION_JUMPS: usize = 16;
+
+type InflightSlot = Arc<(Mutex<Option<Result<Vec<Ipv4Addr>, String>>>, Condvar)>;
 
 /// Abstract IPv4 DNS resolver used by the local gateway in `SystemVpnTunnel` mode.
 pub trait DnsResolver: Send + Sync + std::fmt::Debug {
     fn resolve_ipv4(&self, host: &str) -> Result<Vec<Ipv4Addr>, NetError>;
+    /// Clear any cached DNS entries (e.g. on Kill-Switch trip or VPN switch).
+    fn clear_cache(&self) {}
 }
 
 /// Fallback resolver delegating to the OS resolver (IPv4 only).
@@ -57,6 +62,7 @@ pub struct DohResolver {
     endpoints: Vec<String>,
     agent: ureq::Agent,
     cache: Mutex<HashMap<String, (Vec<Ipv4Addr>, Instant)>>,
+    inflight: Mutex<HashMap<String, InflightSlot>>,
 }
 
 impl std::fmt::Debug for DohResolver {
@@ -74,14 +80,15 @@ impl DohResolver {
             .timeout_connect(timeout)
             .timeout_read(timeout)
             .timeout_write(timeout)
-            .max_idle_connections(0)
-            .max_idle_connections_per_host(0)
+            .max_idle_connections(8)
+            .max_idle_connections_per_host(4)
             .redirects(0)
             .build();
         Self {
             endpoints: DEFAULT_DOH_ENDPOINTS.iter().map(|s| s.to_string()).collect(),
             agent,
             cache: Mutex::new(HashMap::new()),
+            inflight: Mutex::new(HashMap::new()),
         }
     }
 
@@ -98,8 +105,8 @@ impl DohResolver {
             .timeout_connect(timeout)
             .timeout_read(timeout)
             .timeout_write(timeout)
-            .max_idle_connections(0)
-            .max_idle_connections_per_host(0)
+            .max_idle_connections(8)
+            .max_idle_connections_per_host(4)
             .redirects(0);
         if let NetworkMode::UpstreamProxy(url) = mode {
             let proxy = ureq::Proxy::new(url)
@@ -110,6 +117,7 @@ impl DohResolver {
             endpoints,
             agent: builder.build(),
             cache: Mutex::new(HashMap::new()),
+            inflight: Mutex::new(HashMap::new()),
         })
     }
 
@@ -132,19 +140,37 @@ impl DohResolver {
 
     fn insert_cache(&self, key: String, ips: Vec<Ipv4Addr>, ttl_secs: u64) {
         let clamped = ttl_secs.clamp(MIN_CACHE_TTL_SECS, MAX_CACHE_TTL_SECS);
+        let now = Instant::now();
         if let Ok(mut cache) = self.cache.lock() {
-            cache.insert(key, (ips, Instant::now() + Duration::from_secs(clamped)));
+            if cache.len() >= MAX_CACHE_ENTRIES {
+                cache.retain(|_, (_, exp)| now < *exp);
+                if cache.len() >= MAX_CACHE_ENTRIES {
+                    cache.clear();
+                }
+            }
+            cache.insert(key, (ips, now + Duration::from_secs(clamped)));
         }
     }
 
     fn query_endpoint(&self, endpoint: &str, wire_query: &[u8]) -> Result<(Vec<Ipv4Addr>, u64), NetError> {
-        let resp = self
+        let first = self
             .agent
             .post(endpoint)
             .set("Content-Type", "application/dns-message")
             .set("Accept", "application/dns-message")
-            .send_bytes(wire_query)
-            .map_err(|err| NetError::Upstream(format!("DoH request to {endpoint} failed: {err}")))?;
+            .send_bytes(wire_query);
+        let resp = match first {
+            Ok(r) => r,
+            // Retry once with Connection: close to recover transparently from a stale keep-alive socket.
+            Err(_) => self
+                .agent
+                .post(endpoint)
+                .set("Connection", "close")
+                .set("Content-Type", "application/dns-message")
+                .set("Accept", "application/dns-message")
+                .send_bytes(wire_query)
+                .map_err(|err| NetError::Upstream(format!("DoH request to {endpoint} failed: {err}")))?,
+        };
 
         let mut buf = Vec::with_capacity(512);
         resp.into_reader()
@@ -157,6 +183,10 @@ impl DohResolver {
 }
 
 impl DnsResolver for DohResolver {
+    fn clear_cache(&self) {
+        DohResolver::clear_cache(self);
+    }
+
     fn resolve_ipv4(&self, host: &str) -> Result<Vec<Ipv4Addr>, NetError> {
         let key = host.trim_end_matches('.').to_ascii_lowercase();
         if let Ok(v4) = key.parse::<Ipv4Addr>() {
@@ -166,23 +196,66 @@ impl DnsResolver for DohResolver {
             return Ok(cached);
         }
 
-        let query = build_rfc1035_a_query(&key)?;
-        let mut last_err = None;
-        for endpoint in &self.endpoints {
-            match self.query_endpoint(endpoint, &query) {
-                Ok((ips, ttl)) if !ips.is_empty() => {
-                    self.insert_cache(key, ips.clone(), ttl);
-                    return Ok(ips);
-                }
-                Ok(_) => {
-                    last_err = Some(NetError::Upstream(format!(
-                        "DoH {endpoint} returned no IPv4 A records for {key}"
-                    )));
-                }
-                Err(err) => last_err = Some(err),
+        // Singleflight: coalesce concurrent queries for the same domain into one DoH request.
+        let (slot, is_leader) = {
+            let mut map = self
+                .inflight
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(existing) = map.get(&key) {
+                (Arc::clone(existing), false)
+            } else {
+                let fresh = Arc::new((Mutex::new(None), Condvar::new()));
+                map.insert(key.clone(), Arc::clone(&fresh));
+                (fresh, true)
             }
+        };
+
+        if !is_leader {
+            let (lock, cvar) = &*slot;
+            let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            let guard = cvar
+                .wait_while(guard, |res| res.is_none())
+                .unwrap_or_else(|e| e.into_inner());
+            return match guard.as_ref() {
+                Some(Ok(ips)) => Ok(ips.clone()),
+                Some(Err(msg)) => Err(NetError::Upstream(msg.clone())),
+                None => Err(NetError::Upstream(format!("DoH singleflight aborted for {key}"))),
+            };
         }
-        Err(last_err.unwrap_or_else(|| NetError::Upstream(format!("DoH lookup failed for {key}"))))
+
+        let outcome = (|| -> Result<Vec<Ipv4Addr>, NetError> {
+            let query = build_rfc1035_a_query(&key)?;
+            let mut last_err = None;
+            for endpoint in &self.endpoints {
+                match self.query_endpoint(endpoint, &query) {
+                    Ok((ips, ttl)) if !ips.is_empty() => {
+                        self.insert_cache(key.clone(), ips.clone(), ttl);
+                        return Ok(ips);
+                    }
+                    Ok(_) => {
+                        last_err = Some(NetError::Upstream(format!(
+                            "DoH {endpoint} returned no IPv4 A records for {key}"
+                        )));
+                    }
+                    Err(err) => last_err = Some(err),
+                }
+            }
+            Err(last_err.unwrap_or_else(|| NetError::Upstream(format!("DoH lookup failed for {key}"))))
+        })();
+
+        if let Ok(mut map) = self.inflight.lock() {
+            map.remove(&key);
+        }
+        let (lock, cvar) = &*slot;
+        if let Ok(mut res) = lock.lock() {
+            *res = Some(match &outcome {
+                Ok(ips) => Ok(ips.clone()),
+                Err(err) => Err(err.to_string()),
+            });
+            cvar.notify_all();
+        }
+        outcome
     }
 }
 

@@ -72,19 +72,24 @@ impl GatewayServer {
                     Ok(s) => s,
                     Err(_) => continue,
                 };
+                let _ = stream.set_nodelay(true);
                 if !ks_bg.is_open() {
                     let ks_rej = ks_bg.clone();
                     let cfg_rej = Arc::clone(&cfg);
-                    thread::spawn(move || {
-                        let _ = reject_frozen_client(stream, &cfg_rej, &ks_rej);
-                    });
+                    let _ = thread::Builder::new()
+                        .stack_size(128 * 1024)
+                        .spawn(move || {
+                            let _ = reject_frozen_client(stream, &cfg_rej, &ks_rej);
+                        });
                     continue;
                 }
                 let ks = ks_bg.clone();
                 let cfg_conn = Arc::clone(&cfg);
-                thread::spawn(move || {
-                    let _ = handle_client(stream, &cfg_conn, &ks);
-                });
+                let _ = thread::Builder::new()
+                    .stack_size(256 * 1024)
+                    .spawn(move || {
+                        let _ = handle_client(stream, &cfg_conn, &ks);
+                    });
             }
         });
 
@@ -247,23 +252,36 @@ fn handle_client(
 
     send_reply(&mut client, 0x00)?;
 
-    let mut client_r = client.try_clone()?;
-    let mut upstream_w = upstream.try_clone()?;
-    let c2u = thread::spawn(move || {
-        let _ = io::copy(&mut client_r, &mut upstream_w);
-        let _ = upstream_w.shutdown(Shutdown::Both);
-        let _ = client_r.shutdown(Shutdown::Both);
-    });
+    let client_r = client.try_clone()?;
+    let upstream_w = upstream.try_clone()?;
+    let c2u = thread::Builder::new()
+        .stack_size(128 * 1024)
+        .spawn(move || {
+            relay_stream(client_r, upstream_w);
+        })?;
 
-    let mut upstream_r = upstream;
-    let mut client_w = client;
-    let _ = io::copy(&mut upstream_r, &mut client_w);
-    let _ = client_w.shutdown(Shutdown::Both);
-    let _ = upstream_r.shutdown(Shutdown::Both);
+    relay_stream(upstream, client);
     let _ = c2u.join();
 
     drop(guard);
     Ok(())
+}
+
+/// Relay bytes between TCP streams using a 64 KiB buffer to cut syscall overhead.
+fn relay_stream(mut reader: TcpStream, mut writer: TcpStream) {
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if writer.write_all(&buf[..n]).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    let _ = writer.shutdown(Shutdown::Both);
+    let _ = reader.shutdown(Shutdown::Both);
 }
 
 fn verify_rfc1929_auth(client: &mut TcpStream, expected: &GatewayAuth) -> Result<(), NetError> {
