@@ -551,7 +551,7 @@ fn render_about_html(info: &HudSessionInfo, token: &str) -> String {
     let floor = shade_updater_core::MIN_ROLLBACK_VERSION;
 
     format!(
-        r#"<!DOCTYPE html>
+        r##"<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -743,7 +743,7 @@ uBtn.addEventListener("click", async () => {{
 </script>
 </body>
 </html>
-"#
+"##
     )
 }
 
