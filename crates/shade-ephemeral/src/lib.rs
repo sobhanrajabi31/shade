@@ -163,7 +163,7 @@ mod tests {
     use shade_core::GeoProfile;
     use shade_identity::{synthesize_persona, OsFamily, WebRtcMode};
 
-    fn sample_persona(webrtc: WebRtcMode) -> Persona {
+    fn sample_persona(webrtc: WebRtcMode, seed: u64) -> Persona {
         let geo = GeoProfile {
             country_code: "US".to_string(),
             city: "New York".to_string(),
@@ -176,12 +176,12 @@ mod tests {
             organization: None,
             provider: "ip.sb".to_string(),
         };
-        synthesize_persona(&geo, OsFamily::Windows, webrtc, 12345)
+        synthesize_persona(&geo, OsFamily::Windows, webrtc, seed)
     }
 
     #[test]
     fn user_js_locks_socks5_disables_http3_ipv6_trr_and_webrtc() {
-        let p = sample_persona(WebRtcMode::Off);
+        let p = sample_persona(WebRtcMode::Off, 12345);
         let js = prefs::render_user_js(19080, &p);
         assert!(js.contains("network.proxy.socks_port\", 19080"));
         assert!(js.contains("network.proxy.socks_remote_dns\", true"));
@@ -222,7 +222,7 @@ mod tests {
 
     #[test]
     fn start_page_escapes_html_and_burns_cleanly() {
-        let p = sample_persona(WebRtcMode::Off);
+        let p = sample_persona(WebRtcMode::Off, 12347);
         let mut prof = EphemeralProfile::create(19083, &p).unwrap();
         let info = StartPageInfo {
             egress_ip: "185.10.20.30".to_string(),
@@ -246,7 +246,7 @@ mod tests {
 
     #[test]
     fn user_js_proxy_only_webrtc_mode_enforces_no_host() {
-        let p = sample_persona(WebRtcMode::ProxyOnly);
+        let p = sample_persona(WebRtcMode::ProxyOnly, 12346);
         let js = prefs::render_user_js(19081, &p);
         assert!(js.contains("media.peerconnection.enabled\", true"));
         assert!(js.contains("media.peerconnection.ice.no_host\", true"));
@@ -255,7 +255,7 @@ mod tests {
 
     #[test]
     fn ephemeral_profile_creates_and_burns_cleanly() {
-        let p = sample_persona(WebRtcMode::Off);
+        let p = sample_persona(WebRtcMode::Off, 12348);
         let mut prof = EphemeralProfile::create(19082, &p).unwrap();
         let path = prof.path().to_path_buf();
         assert!(path.join("user.js").is_file());
